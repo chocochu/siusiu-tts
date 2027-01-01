@@ -1,0 +1,356 @@
+// Delta-pruned Hong Kong Cantonese lexicon (`yue_lexicon.bin.zlib`), pre-lookup Simplified
+// canonicalizer (zero OpenCC), phrase-first segmenter, and productive HK patterns.
+namespace yue_frontend
+
+pub struct LexiconError {
+    pub message: str
+}
+
+pub struct LexiconSpan {
+    pub surface: str
+    pub syllables: Vec<ParsedYueSyllable>
+    pub is_override: bool
+    pub has_polyphone: bool
+    pub has_high_ambiguity_polyphone: bool
+}
+
+@derive(Copy)
+priv struct CharEntry {
+    syl_id: u16
+    flags: u8
+}
+
+priv struct PhraseEntry {
+    syl_ids: Vec<u16>
+    is_override: bool
+}
+
+pub struct YueLexicon {
+    syllables: Vec<str>
+    ambiguous_simplified_phrases: Map<str, str>
+    max_ambig_simp_chars: u64
+    simp_to_trad: Map<u32, u32>
+    chars: Map<u32, CharEntry>
+    phrases: Map<str, PhraseEntry>
+    max_phrase_chars: u64
+}
+
+priv fn read_u8_req(mut r: std.bytes.Reader) -> u8 fails { LexiconError } {
+    if r.u8() is .Some(v) { v } else { fail LexiconError { message: "unexpected EOF reading u8" } }
+}
+
+priv fn read_u16_req(mut r: std.bytes.Reader) -> u16 fails { LexiconError } {
+    if r.u16_le() is .Some(v) { v } else { fail LexiconError { message: "unexpected EOF reading u16" } }
+}
+
+priv fn read_u32_req(mut r: std.bytes.Reader) -> u32 fails { LexiconError } {
+    if r.u32_le() is .Some(v) { v } else { fail LexiconError { message: "unexpected EOF reading u32" } }
+}
+
+priv fn read_str_req(mut r: std.bytes.Reader, len: u64) -> str fails { LexiconError } {
+    let Some(bytes) = r.take(len) else {
+        fail LexiconError { message: "unexpected EOF reading string" }
+    }
+    try { std.text.from_utf8_slice(bytes)? } catch {
+        std.Malformed { .. } => fail LexiconError { message: "invalid UTF-8 in yue_lexicon.bin" },
+    }
+}
+
+pub fn YueLexicon.from_zlib(compressed: [u8]) -> YueLexicon fails { LexiconError } {
+    let opts = std.compress.deflate.Options { max_out: 32_000_000, max_blocks: 1_000_000, size_hint: 2_000_000 }
+    let raw = try { std.compress.deflate.inflate_zlib(compressed, opts)? } catch {
+        e => fail LexiconError { message: "inflate yue_lexicon.bin.zlib failed: $e" },
+    }
+    let raw_view = raw.view_of()
+    let r = std.bytes.Reader.new(raw_view)
+
+    let Some(magic) = r.take(4) else {
+        fail LexiconError { message: "yue_lexicon truncated magic" }
+    }
+    if magic.len() != 4 || magic[0] != 'Y' || magic[1] != 'U' || magic[2] != 'E' || magic[3] != 'L' {
+        fail LexiconError { message: "invalid yue_lexicon magic" }
+    }
+    let version = read_u16_req(mut r)?
+    if version != 1 {
+        fail LexiconError { message: "unsupported yue_lexicon version $version" }
+    }
+
+    let n_syl = read_u16_req(mut r)?.to_u64()
+    let syllables: Vec<str> = Vec.with_capacity(n_syl)
+    for _ in 0..n_syl {
+        let l = read_u8_req(mut r)?.to_u64()
+        syllables.push(read_str_req(mut r, l)?)
+    }
+
+    let n_amb = read_u16_req(mut r)?.to_u64()
+    let ambiguous_simplified_phrases: Map<str, str> = Map.new()
+    let max_ambig_simp_chars: u64 = 0
+    for _ in 0..n_amb {
+        let l1 = read_u8_req(mut r)?.to_u64()
+        let l2 = read_u8_req(mut r)?.to_u64()
+        let src = read_str_req(mut r, l1)?
+        let dst = read_str_req(mut r, l2)?
+        let cnt = std.text.char_count(src)
+        if cnt > max_ambig_simp_chars {
+            max_ambig_simp_chars = cnt
+        }
+        ambiguous_simplified_phrases.insert(move src, move dst)
+    }
+
+    let n_st = read_u16_req(mut r)?.to_u64()
+    let simp_to_trad: Map<u32, u32> = Map.new()
+    for _ in 0..n_st {
+        let sc = read_u32_req(mut r)?
+        let dc = read_u32_req(mut r)?
+        simp_to_trad.insert(sc, dc)
+    }
+
+    let n_chars = read_u32_req(mut r)?.to_u64()
+    let chars: Map<u32, CharEntry> = Map.new()
+    for _ in 0..n_chars {
+        let cp = read_u32_req(mut r)?
+        let syl_id = read_u16_req(mut r)?
+        let flags = read_u8_req(mut r)?
+        chars.insert(cp, CharEntry { syl_id, flags })
+    }
+
+    let n_phrases = read_u32_req(mut r)?.to_u64()
+    let phrases: Map<str, PhraseEntry> = Map.new()
+    let max_phrase_chars: u64 = 1
+    for _ in 0..n_phrases {
+        let wlen = read_u8_req(mut r)?.to_u64()
+        let scnt = read_u8_req(mut r)?.to_u64()
+        let word = read_str_req(mut r, wlen)?
+        let clen = std.text.char_count(word)
+        if clen > max_phrase_chars {
+            max_phrase_chars = clen
+        }
+        let syl_ids: Vec<u16> = Vec.with_capacity(scnt)
+        for _ in 0..scnt {
+            syl_ids.push(read_u16_req(mut r)?)
+        }
+        let is_override = read_u8_req(mut r)? != 0
+        phrases.insert(move word, PhraseEntry { syl_ids, is_override })
+    }
+
+    YueLexicon {
+        syllables,
+        ambiguous_simplified_phrases,
+        max_ambig_simp_chars,
+        simp_to_trad,
+        chars,
+        phrases,
+        max_phrase_chars,
+    }
+}
+
+pub fn YueLexicon.lookup_char(lex: YueLexicon, cp: u32) -> Option<(str, u8)> {
+    if lex.chars.get_view(cp) is .Some(entry) {
+        let syl = lex.syllables[entry.syl_id.to_u64()].clone()
+        .Some((syl, entry.flags))
+    } else {
+        .None
+    }
+}
+
+pub fn YueLexicon.map_unambiguous_simplified(lex: YueLexicon, cp: u32) -> u32 {
+    if lex.simp_to_trad.get_view(cp) is .Some(dst) {
+        dst
+    } else {
+        cp
+    }
+}
+
+/// Pre-lookup casual Simplified -> HK Traditional canonicalization (zero OpenCC):
+/// 1) Single-pass left-to-right longest-match over explicit ambiguous Simplified Cantonese phrases.
+/// 2) Canonicalize unambiguous 1-to-1 Simplified chars to Traditional BEFORE segmentation & phrase lookup.
+pub fn YueLexicon.canonicalize_simplified(lex: YueLexicon, text: str) -> str {
+    let chars = str_to_scalars(text)
+    let n = chars.len()
+    let out = std.text.Builder.with_capacity(text.len())
+    let i: u64 = 0
+    while i < n {
+        let matched = false
+        if lex.max_ambig_simp_chars >= 2 && chars[i] >= 0x3400 {
+            let max_len = std.num.min(lex.max_ambig_simp_chars, n - i)
+            let len = max_len
+            while len >= 2 {
+                let cand = scalars_to_str(chars, i, i + len)
+                if lex.ambiguous_simplified_phrases.get_view(cand) is .Some(dst) {
+                    out.push_str(dst)
+                    i += len
+                    matched = true
+                    break
+                }
+                len -= 1
+            }
+        }
+        if !matched {
+            let _ = out.push_scalar(lex.map_unambiguous_simplified(chars[i]))
+            i += 1
+        }
+    }
+    out.finish()
+}
+
+priv fn char_flags_range(lex: YueLexicon, chars: Vec<u32>, start: u64, end: u64) -> (bool, bool) {
+    let poly = false
+    let high = false
+    for idx in start..end {
+        if lex.chars.get_view(chars[idx]) is .Some(entry) {
+            if (entry.flags & 1) != 0 { poly = true }
+            if (entry.flags & 2) != 0 { high = true }
+        }
+    }
+    (poly, high)
+}
+
+/// Segment and convert a contiguous CJK run (already Simplified-canonicalized) into Cantonese spans.
+pub fn YueLexicon.phonemize_cjk_run(lex: YueLexicon, run: str) -> Vec<LexiconSpan> {
+    let chars = str_to_scalars(run)
+    let n = chars.len()
+    let out: Vec<LexiconSpan> = []
+    let i: u64 = 0
+
+    while i < n {
+        // 1. Longest-match lookup in phrase table (length >= 2)
+        let max_len = std.num.min(lex.max_phrase_chars, n - i)
+        let matched_len: u64 = 0
+        let matched_syls: Vec<ParsedYueSyllable> = []
+        let matched_override = false
+
+        let len = max_len
+        while len >= 2 {
+            let cand = scalars_to_str(chars, i, i + len)
+            if lex.phrases.get_view(cand) is .Some(entry) {
+                for sid_i in 0..entry.syl_ids.len() {
+                    let sid = entry.syl_ids[sid_i].to_u64()
+                    if parse_jyutping(lex.syllables[sid]) is .Some(parsed) {
+                        matched_syls.push(move parsed)
+                    }
+                }
+                matched_override = entry.is_override
+                matched_len = len
+                break
+            }
+            len -= 1
+        }
+
+        if matched_len > 0 {
+            let surface = scalars_to_str(chars, i, i + matched_len)
+            let flags = char_flags_range(lex, chars, i, i + matched_len)
+            if !matched_syls.is_empty() {
+                out.push(LexiconSpan {
+                    surface,
+                    syllables: move matched_syls,
+                    is_override: matched_override,
+                    has_polyphone: flags.0,
+                    has_high_ambiguity_polyphone: flags.1,
+                })
+            }
+            i += matched_len
+            continue
+        }
+
+        // 2. Productive HK pattern: `AA哋` (e.g. 紅紅哋 -> hung4 hung2 dei2)
+        if i + 2 < n && chars[i] == chars[i + 1] && chars[i + 2] == 0x54CB {
+            if lex.lookup_char(chars[i]) is .Some((base_syl, _)) {
+                if parse_jyutping(base_syl) is .Some(first) {
+                    let body: view str = base_syl[0..(base_syl.len() - 1)]
+                    let second_str = "${body}2"
+                    let second = parse_jyutping(second_str) ?? first.clone()
+                    if parse_jyutping("dei2") is .Some(dei2) {
+                        let surface = scalars_to_str(chars, i, i + 3)
+                        let syls: Vec<ParsedYueSyllable> = [move first, move second, move dei2]
+                        out.push(LexiconSpan {
+                            surface,
+                            syllables: move syls,
+                            is_override: true,
+                            has_polyphone: true,
+                            has_high_ambiguity_polyphone: true,
+                        })
+                        i += 3
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 3. Productive HK pattern: `阿 + single char` -> aa3 + next char
+        if chars[i] == 0x963F && i + 1 < n {
+            if lex.lookup_char(chars[i + 1]) is .Some((next_syl, _)) {
+                if parse_jyutping("aa3") is .Some(aa3) {
+                    if parse_jyutping(next_syl) is .Some(next_p) {
+                        let surface = scalars_to_str(chars, i, i + 2)
+                        let flags = char_flags_range(lex, chars, i, i + 2)
+                        let syls: Vec<ParsedYueSyllable> = [move aa3, move next_p]
+                        out.push(LexiconSpan {
+                            surface,
+                            syllables: move syls,
+                            is_override: true,
+                            has_polyphone: true,
+                            has_high_ambiguity_polyphone: flags.1,
+                        })
+                        i += 2
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 3b. Productive HK demonstrative `呢`: before another CJK char -> `ni1`; clause-final -> `ne1`
+        if chars[i] == 0x5462 && i + 1 < n {
+            if parse_jyutping("ni1") is .Some(ni1) {
+                let syls: Vec<ParsedYueSyllable> = [move ni1]
+                out.push(LexiconSpan {
+                    surface: "呢",
+                    syllables: move syls,
+                    is_override: true,
+                    has_polyphone: true,
+                    has_high_ambiguity_polyphone: true,
+                })
+                i += 1
+                continue
+            }
+        }
+
+        // 4. Single-character polysyllabic ligature (e.g. `瓩`) or single-char default
+        let single_str = std.text.from_scalar(chars[i])
+        if lex.phrases.get_view(single_str) is .Some(entry) {
+            let syls: Vec<ParsedYueSyllable> = []
+            for sid_i in 0..entry.syl_ids.len() {
+                let sid = entry.syl_ids[sid_i].to_u64()
+                if parse_jyutping(lex.syllables[sid]) is .Some(parsed) {
+                    syls.push(move parsed)
+                }
+            }
+            if !syls.is_empty() {
+                out.push(LexiconSpan {
+                    surface: move single_str,
+                    syllables: move syls,
+                    is_override: entry.is_override,
+                    has_polyphone: false,
+                    has_high_ambiguity_polyphone: false,
+                })
+                i += 1
+                continue
+            }
+        }
+
+        if lex.lookup_char(chars[i]) is .Some((syl_str, flags)) {
+            if parse_jyutping(syl_str) is .Some(parsed) {
+                let syls: Vec<ParsedYueSyllable> = [move parsed]
+                out.push(LexiconSpan {
+                    surface: move single_str,
+                    syllables: move syls,
+                    is_override: false,
+                    has_polyphone: (flags & 1) != 0,
+                    has_high_ambiguity_polyphone: (flags & 2) != 0,
+                })
+            }
+        }
+        i += 1
+    }
+
+    out
+}

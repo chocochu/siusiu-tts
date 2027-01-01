@@ -1,0 +1,12 @@
+/target/
+/runtime/
+/dist/
+*.gguf
+*.safetensors
+*.pt
+*.wav
+!assets/examples/hk_f1.wav
+!assets/examples/hk_m1.wav
+__pycache__/
+.ruff_cache/
+.DS_Store

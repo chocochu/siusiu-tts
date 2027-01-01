@@ -1,0 +1,181 @@
+// Fast polynomial math & neural network ops (layer_norm, gelu, softmax, depthwise, convolve).
+namespace chibi_tts
+
+priv const LOG2_E: f32 = 1.4426950408889634
+priv const FRAC_1_SQRT_2: f32 = 0.7071067811865475
+priv const FRAC_2_PI: f32 = 0.6366197723675814
+
+/// Branch-free polynomial exp(x), matching chibi-core fastmath::exp within ~2 ulp.
+pub fn fast_exp(x_in: f32) -> f32 {
+    let x = std.f32.clamp(x_in, -87.0, 88.0)
+    let n = std.f32.round_ties_even(x * LOG2_E)
+    let r = x - n * 0.693_145_75 - n * 1.428_606_8e-6
+    let p = 1.0 + r * (1.0 + r * (0.5 + r * (0.166_666_67 + r * (0.041_666_42 + r * (0.008_333_45 + r * 0.001_391_7)))))
+    let exp_bits = ((n.to_i32() + 127).to_u32()) << 23
+    p * std.f32.from_bits(exp_bits)
+}
+
+/// Abramowitz & Stegun 7.1.26 erf(x) (< 1.5e-7 absolute error).
+pub fn fast_erf(x: f32) -> f32 {
+    let a = std.f32.abs(x)
+    let t = 1.0 / (1.0 + 0.327_591_1 * a)
+    let poly = 0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4)))
+    let y = 1.0 - t * poly * fast_exp(-a * a)
+    if x < 0.0 { -y } else { y }
+}
+
+/// Cody-Waite + Cephes (sin(x), cos(x)) matching chibi-tts fastmath::sin_cos.
+pub fn fast_sin_cos(x: f32) -> (f32, f32) {
+    let q = std.f32.round_ties_even(x * FRAC_2_PI)
+    let r = x - q * 1.570_312_5 - q * 4.837_513e-4 - q * 7.549_79e-8
+    let r2 = r * r
+    let s = r + r * r2 * (-1.666_665_5e-1 + r2 * (8.332_161e-3 + r2 * -1.951_529_6e-4))
+    let c = 1.0 - 0.5 * r2 + r2 * r2 * (4.166_664_6e-2 + r2 * (-1.388_731_6e-3 + r2 * 2.443_315_7e-5))
+    let quadrant = q.to_i32()
+    let sin0 = if (quadrant & 1) != 0 { c } else { s }
+    let cos0 = if (quadrant & 1) != 0 { s } else { c }
+    let sin1 = if (quadrant & 2) != 0 { -sin0 } else { sin0 }
+    let cos1 = if ((quadrant + 1) & 2) != 0 { -cos0 } else { cos0 }
+    (sin1, cos1)
+}
+
+/// Cephes ln(x) for x > 0 matching chibi-tts fastmath::ln.
+pub fn fast_ln(x: f32) -> f32 {
+    let bits = std.f32.to_bits(x)
+    let e = ((bits >> 23) & 0xFF).to_i32() - 126
+    let m = std.f32.from_bits((bits & 0x007F_FFFF) | 0x3F00_0000)
+    if m < FRAC_1_SQRT_2 {
+        e -= 1
+        m = m + m - 1.0
+    } else {
+        m = m - 1.0
+    }
+    let z = m * m
+    let y: f32 = 7.037_683_6e-2
+    y = y * m + -1.151_461e-1
+    y = y * m + 1.167_699_9e-1
+    y = y * m + -1.242_014_1e-1
+    y = y * m + 1.424_932_3e-1
+    y = y * m + -1.666_805_8e-1
+    y = y * m + 2.000_071_4e-1
+    y = y * m + -2.499_999_4e-1
+    y = y * m + 3.333_333e-1
+    let ef = e.to_f32()
+    y = y * m * z + -2.121_944_4e-4 * ef - 0.5 * z
+    m + y + 0.693_359_4 * ef
+}
+
+pub fn layer_norm(mut x: [f32], weight: [f32], bias: [f32]) {
+    let width = weight.len()
+    let rows = x.len() / width
+    let wf = width.to_f32()
+    for r in 0..rows {
+        let base = r * width
+        let sum: f32 = 0.0
+        for i in 0..width {
+            sum += x[base + i]
+        }
+        let mean = sum / wf
+        let var_sum: f32 = 0.0
+        for i in 0..width {
+            let d = x[base + i] - mean
+            var_sum += d * d
+        }
+        let scale = 1.0 / std.f32.sqrt(var_sum / wf + 1e-5)
+        for i in 0..width {
+            x[base + i] = (x[base + i] - mean) * scale * weight[i] + bias[i]
+        }
+    }
+}
+
+pub fn gelu(mut x: [f32]) {
+    for i in 0..x.len() {
+        let v = x[i]
+        x[i] = 0.5 * v * (1.0 + fast_erf(v * FRAC_1_SQRT_2))
+    }
+}
+
+pub fn softmax_row(mut buf: [f32], offset: u64, len: u64, scale: f32) {
+    let top = std.f32.NEG_INFINITY
+    for i in 0..len {
+        let v = buf[offset + i]
+        if v > top { top = v }
+    }
+    let total: f32 = 0.0
+    for i in 0..len {
+        let e = fast_exp((buf[offset + i] - top) * scale)
+        buf[offset + i] = e
+        total += e
+    }
+    let inv = 1.0 / total
+    for i in 0..len {
+        buf[offset + i] = buf[offset + i] * inv
+    }
+}
+
+pub fn transposed(m: [f32], rows: u64, cols: u64) -> Vec<f32> {
+    let out = Vec.filled<f32>(m.len(), 0.0)
+    for r in 0..rows {
+        for c in 0..cols {
+            out[c * rows + r] = m[r * cols + c]
+        }
+    }
+    out
+}
+
+pub fn kernels(w: Weights, outputs: u64, taps: u64, inputs: u64) -> Vec<f32> {
+    let out = Vec.filled<f32>(taps * inputs * outputs, 0.0)
+    let line = Vec.filled<f32>(taps * inputs, 0.0)
+    for o in 0..outputs {
+        row_of(w, o, taps * inputs, mut line.view_of_mut())
+        for j in 0..(taps * inputs) {
+            out[j * outputs + o] = line[j]
+        }
+    }
+    out
+}
+
+pub fn depthwise(x: [f32], w: [f32], bias: [f32], rows: u64, channels: u64, taps: u64) -> Vec<f32> {
+    let reach = taps / 2
+    let y = repeated_bias(bias, rows, channels)
+    for k in 0..taps {
+        let wb = k * channels
+        for t in 0..rows {
+            if t + k < reach { continue }
+            let s = t + k - reach
+            if s >= rows { continue }
+            let yb = t * channels
+            let xb = s * channels
+            for c in 0..channels {
+                y[yb + c] = y[yb + c] + x[xb + c] * w[wb + c]
+            }
+        }
+    }
+    y
+}
+
+pub fn convolve(x: [f32], w: [f32], bias: [f32], rows: u64, inputs: u64, outputs: u64, taps: u64) -> Vec<f32> {
+    let reach = taps / 2
+    let y = repeated_bias(bias, rows, outputs)
+    let tap_stride = inputs * outputs
+    for k in 0..taps {
+        let first_out = if k < reach { reach - k } else { 0 }
+        let first_in = if k < reach { 0 } else { k - reach }
+        let shift = std.num.max(first_out, first_in)
+        if shift < rows {
+            let count = rows - shift
+            accumulate_offset(
+                x,
+                first_in * inputs,
+                w,
+                k * tap_stride,
+                count,
+                inputs,
+                outputs,
+                mut y.view_of_mut(),
+                first_out * outputs,
+            )
+        }
+    }
+    y
+}

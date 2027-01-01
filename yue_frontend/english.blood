@@ -1,0 +1,737 @@
+// Hong Kong English code-switching phonemizer: curated HK loans & acronyms, embedded CMUdict
+// (`en_cmudict.bin.zlib`), camelCase/hyphen splitting, acronym spelling, and deterministic OOV G2P.
+namespace yue_frontend
+
+pub struct CmuDict {
+    entries: Map<str, Vec<u8>>
+}
+
+pub fn CmuDict.from_zlib(compressed: [u8]) -> CmuDict fails { LexiconError } {
+    let opts = std.compress.deflate.Options { max_out: 32_000_000, max_blocks: 1_000_000, size_hint: 3_000_000 }
+    let raw = try { std.compress.deflate.inflate_zlib(compressed, opts)? } catch {
+        e => fail LexiconError { message: "inflate en_cmudict.bin.zlib failed: $e" },
+    }
+    let raw_view = raw.view_of()
+    let r = std.bytes.Reader.new(raw_view)
+
+    let Some(magic) = r.take(4) else {
+        fail LexiconError { message: "en_cmudict truncated magic" }
+    }
+    if magic.len() != 4 || magic[0] != 'C' || magic[1] != 'M' || magic[2] != 'U' || magic[3] != 'E' {
+        fail LexiconError { message: "invalid en_cmudict magic" }
+    }
+    let version = read_u16_req(mut r)?
+    if version != 1 {
+        fail LexiconError { message: "unsupported en_cmudict version $version" }
+    }
+    let count = read_u32_req(mut r)?.to_u64()
+    let entries: Map<str, Vec<u8>> = Map.new()
+    let prev: Vec<u8> = []
+
+    for _ in 0..count {
+        let shared = read_u8_req(mut r)?.to_u64()
+        let suf_len = read_u8_req(mut r)?.to_u64()
+        let ph_len = read_u8_req(mut r)?.to_u64()
+        let Some(suf) = r.take(suf_len) else {
+            fail LexiconError { message: "en_cmudict truncated suffix" }
+        }
+        let Some(ph) = r.take(ph_len) else {
+            fail LexiconError { message: "en_cmudict truncated phones" }
+        }
+        let word_bytes: Vec<u8> = Vec.with_capacity(shared + suf_len)
+        for j in 0..shared {
+            word_bytes.push(prev[j])
+        }
+        for j in 0..suf_len {
+            word_bytes.push(suf[j])
+        }
+        let word = try { std.text.from_utf8_slice(word_bytes.view_of())? } catch {
+            std.Malformed { .. } => fail LexiconError { message: "invalid ascii key in en_cmudict" },
+        }
+        let phones_vec = ph.to_vec()
+        entries.insert(move word, move phones_vec)
+        prev = move word_bytes
+    }
+
+    CmuDict { entries }
+}
+
+priv fn unpack_cmu(packed: [u8]) -> Vec<(u8, u8)> {
+    let out: Vec<(u8, u8)> = Vec.with_capacity(packed.len())
+    for i in 0..packed.len() {
+        let b = packed[i]
+        let offset = b & 0x3F
+        let stress_bits = b >> 6
+        let stress: u8 = match stress_bits {
+            1 => 7,
+            2 => 8,
+            _ => 0,
+        }
+        out.push((EN_VOWEL_START + offset, stress))
+    }
+    out
+}
+
+pub fn CmuDict.lookup(cmu: CmuDict, lower_word: str) -> Option<Vec<(u8, u8)>> {
+    if cmu.entries.get_view(lower_word) is .Some(packed) {
+        .Some(unpack_cmu(packed.view_of()))
+    } else {
+        .None
+    }
+}
+
+priv fn parse_arpabet_str(space_sep: str) -> Vec<(u8, u8)> {
+    let out: Vec<(u8, u8)> = []
+    for tok in space_sep.split(" ") {
+        if !tok.is_empty() {
+            if parse_english_phone(tok) is .Some(pair) {
+                out.push(pair)
+            }
+        }
+    }
+    out
+}
+
+pub fn letter_arpabet_str(ch: u8) -> Option<str> {
+    let u = std.text.ascii_upper(ch)
+    match u {
+        'A' => .Some("EY1"),
+        'B' => .Some("B IY1"),
+        'C' => .Some("S IY1"),
+        'D' => .Some("D IY1"),
+        'E' => .Some("IY1"),
+        'F' => .Some("EH1 F"),
+        'G' => .Some("JH IY1"),
+        'H' => .Some("EY1 CH"),
+        'I' => .Some("AY1"),
+        'J' => .Some("JH EY1"),
+        'K' => .Some("K EY1"),
+        'L' => .Some("EH1 L"),
+        'M' => .Some("EH1 M"),
+        'N' => .Some("EH1 N"),
+        'O' => .Some("OW1"),
+        'P' => .Some("P IY1"),
+        'Q' => .Some("K Y UW1"),
+        'R' => .Some("AA1 R"),
+        'S' => .Some("EH1 S"),
+        'T' => .Some("T IY1"),
+        'U' => .Some("Y UW1"),
+        'V' => .Some("V IY1"),
+        'W' => .Some("D AH1 B AH0 L Y UW0"),
+        'X' => .Some("EH1 K S"),
+        'Y' => .Some("W AY1"),
+        'Z' => .Some("Z IY1"),
+        _ => .None,
+    }
+}
+
+priv fn lookup_hk_english(lower: str, is_all_upper: bool) -> Option<str> {
+    if lower == "it" && !is_all_upper {
+        return .None
+    }
+    if lower == "us" {
+        return if is_all_upper { .Some("Y UW1 EH1 S") } else { .None }
+    }
+    match lower {
+        "whatsapp" => .Some("W AH1 T S AE2 P"),
+        "wechat" => .Some("W IY1 CH AE2 T"),
+        "youtube" => .Some("Y UW1 T UW2 B"),
+        "github" => .Some("G IH1 T HH AH2 B"),
+        "gitlab" => .Some("G IH1 T L AE2 B"),
+        "powerpoint" => .Some("P AW1 ER0 P OY2 N T"),
+        "ios" => .Some("AY1 OW2 EH1 S"),
+        "macos" => .Some("M AE1 K OW2 EH1 S"),
+        "iphone" => .Some("AY1 F OW2 N"),
+        "ipad" => .Some("AY1 P AE2 D"),
+        "macbook" => .Some("M AE1 K B UH2 K"),
+        "airpods" => .Some("EH1 R P AA2 D Z"),
+        "wifi" | "wi-fi" => .Some("W AY1 F AY2"),
+        "payme" => .Some("P EY1 M IY2"),
+        "alipay" => .Some("AE1 L IY0 P EY2"),
+        "chatgpt" => .Some("CH AE1 T JH IY2 P IY2 T IY1"),
+        "openai" => .Some("OW1 P AH0 N EY2 AY1"),
+        "claude" => .Some("K L AO1 D"),
+        "gemini" => .Some("JH EH1 M AH0 N AY2"),
+        "colab" => .Some("K OW1 L AE2 B"),
+        "gguf" => .Some("JH IY1 JH IY1 Y UW1 EH1 F"),
+        "onnx" => .Some("AA1 N IH0 K S"),
+        "wasm" => .Some("W AA1 Z AH0 M"),
+        "simd" => .Some("S IH1 M D IY2"),
+        "json" => .Some("JH EY1 S AH0 N"),
+        "yaml" => .Some("Y AE1 M AH0 L"),
+        "saas" => .Some("S AE1 S"),
+        "app" => .Some("AE1 P"),
+        "apps" => .Some("AE1 P S"),
+        "ok" | "okay" => .Some("OW2 K EY1"),
+        "zoom" => .Some("Z UW1 M"),
+        "slack" => .Some("S L AE1 K"),
+        "notion" => .Some("N OW1 SH AH0 N"),
+        "figma" => .Some("F IH1 G M AH0"),
+        "jira" => .Some("JH IH1 R AH0"),
+        "uber" => .Some("UW1 B ER0"),
+        "netflix" => .Some("N EH1 T F L IH2 K S"),
+        "spotify" => .Some("S P AA1 T AH0 F AY2"),
+        "docker" => .Some("D AA1 K ER0"),
+        "kubernetes" => .Some("K UW2 B ER0 N EH1 T IY0 Z"),
+        "pytorch" => .Some("P AY1 T AO2 R CH"),
+        "numpy" => .Some("N AH1 M P AY2"),
+        "pica" => .Some("P IY1 K AH0"),
+        "smolpica" => .Some("S M AO1 L P IY2 K AH0"),
+        "koelony" => .Some("K OW1 L AH0 N IY0"),
+        "jyutping" => .Some("Y UW1 T P IH2 NG"),
+        "ai" => .Some("EY1 AY1"),
+        "api" => .Some("EY1 P IY1 AY1"),
+        "sdk" => .Some("EH1 S D IY1 K EY1"),
+        "pr" => .Some("P IY1 AA1 R"),
+        "pdf" => .Some("P IY1 D IY1 EH1 F"),
+        "ppt" => .Some("P IY1 P IY1 T IY1"),
+        "url" => .Some("Y UW1 AA1 R EH1 L"),
+        "http" => .Some("EY1 CH T IY1 T IY1 P IY1"),
+        "https" => .Some("EY1 CH T IY1 T IY1 P IY1 EH1 S"),
+        "usb" => .Some("Y UW1 EH1 S B IY1"),
+        "cpu" => .Some("S IY1 P IY1 Y UW1"),
+        "gpu" => .Some("JH IY1 P IY1 Y UW1"),
+        "tpu" => .Some("T IY1 P IY1 Y UW1"),
+        "npu" => .Some("EH1 N P IY1 Y UW1"),
+        "llm" => .Some("EH1 L EH1 L EH1 M"),
+        "tts" => .Some("T IY1 T IY1 EH1 S"),
+        "asr" => .Some("EY1 EH1 S AA1 R"),
+        "nlp" => .Some("EH1 N EH1 L P IY1"),
+        "cli" => .Some("S IY1 EH1 L AY1"),
+        "gui" => .Some("G UW1 IY0"),
+        "sql" => .Some("EH1 S K Y UW1 EH1 L"),
+        "html" => .Some("EY1 CH T IY1 EH1 M EH1 L"),
+        "css" => .Some("S IY1 EH1 S EH1 S"),
+        "vpn" => .Some("V IY1 P IY1 EH1 N"),
+        "gps" => .Some("JH IY1 P IY1 EH1 S"),
+        "vip" => .Some("V IY1 AY1 P IY1"),
+        "ceo" => .Some("S IY1 IY1 OW1"),
+        "cto" => .Some("S IY1 T IY1 OW1"),
+        "cfo" => .Some("S IY1 EH1 F OW1"),
+        "hr" => .Some("EY1 CH AA1 R"),
+        "pm" => .Some("P IY1 EH1 M"),
+        "qa" => .Some("K Y UW1 EY1"),
+        "ui" => .Some("Y UW1 AY1"),
+        "ux" => .Some("Y UW1 EH1 K S"),
+        "vr" => .Some("V IY1 AA1 R"),
+        "ar" => .Some("EY1 AA1 R"),
+        "kpi" => .Some("K EY1 P IY1 AY1"),
+        "roi" => .Some("AA1 R OW1 AY1"),
+        "ot" => .Some("OW1 T IY1"),
+        "wfh" => .Some("D AH1 B AH0 L Y UW0 EH1 F EY1 CH"),
+        "asap" => .Some("EY1 EH1 S EY1 P IY1"),
+        "fyi" => .Some("EH1 F W AY1 AY1"),
+        "mtr" => .Some("EH1 M T IY1 AA1 R"),
+        "kmb" => .Some("K EY1 EH1 M B IY1"),
+        "hk" => .Some("EY1 CH K EY1"),
+        "hkd" => .Some("EY1 CH K EY1 D IY1"),
+        "usd" => .Some("Y UW1 EH1 S D IY1"),
+        "id" => .Some("AY1 D IY1"),
+        "ip" => .Some("AY1 P IY1"),
+        "it" => .Some("AY1 T IY1"),
+        "pc" => .Some("P IY1 S IY1"),
+        "tv" => .Some("T IY1 V IY1"),
+        "qr" => .Some("K Y UW1 AA1 R"),
+        "atm" => .Some("EY1 T IY1 EH1 M"),
+        "gb" => .Some("JH IY1 B IY1"),
+        "mb" => .Some("EH1 M B IY1"),
+        "tb" => .Some("T IY1 B IY1"),
+        "kb" => .Some("K EY1 B IY1"),
+        "cer" => .Some("S IY1 IY1 AA1 R"),
+        "wer" => .Some("D AH1 B AH0 L Y UW0 IY1 AA1 R"),
+        "mfa" => .Some("EH1 M EH1 F EY1"),
+        "dj" => .Some("D IY1 JH EY1"),
+        "mc" => .Some("EH1 M S IY1"),
+        _ => .None,
+    }
+}
+
+priv fn spell_letters(token: str) -> Vec<(u8, u8)> {
+    let out: Vec<(u8, u8)> = []
+    for i in 0..token.len() {
+        if letter_arpabet_str(token.byte(i)) is .Some(arpa) {
+            let ph = parse_arpabet_str(arpa)
+            out.append_move(move ph)
+        }
+    }
+    out
+}
+
+priv fn split_camel_case(token: str) -> Vec<str> {
+    let n = token.len()
+    if n < 3 || !std.text.is_ascii(token) {
+        return [token.clone()]
+    }
+    let parts: Vec<str> = []
+    let start: u64 = 0
+    for i in 1..n {
+        let prev = token.byte(i - 1)
+        let cur = token.byte(i)
+        let next_is_lower = i + 1 < n && std.text.is_ascii_lower(token.byte(i + 1))
+        if (std.text.is_ascii_lower(prev) && std.text.is_ascii_upper(cur))
+            || (std.text.is_ascii_upper(prev) && std.text.is_ascii_upper(cur) && next_is_lower)
+        {
+            let seg: view str = token[start..i]
+            parts.push(seg.to_owned())
+            start = i
+        }
+    }
+    let tail: view str = token[start..n]
+    parts.push(tail.to_owned())
+    parts
+}
+
+priv fn push_oov_vowel(move v_stressed: str, move v_unstressed: str, mut assigned_stress: bool, mut out: Vec<str>) {
+    if !assigned_stress {
+        out.push(move v_stressed)
+        assigned_stress = true
+    } else {
+        out.push(move v_unstressed)
+    }
+}
+
+priv fn ed_tail_arpa_from_phones(phones: Vec<(u8, u8)>) -> str {
+    if phones.is_empty() {
+        return "D"
+    }
+    let last_id = phones[phones.len() - 1].0
+    let Some(sym) = symbol_str(last_id) else {
+        return "D"
+    }
+    match sym {
+        "en_T" | "en_D" => "IH0 D",
+        "en_P" | "en_K" | "en_F" | "en_TH" | "en_S" | "en_SH" | "en_CH" => "T",
+        _ => "D",
+    }
+}
+
+priv fn s_tail_arpa_from_phones(phones: Vec<(u8, u8)>) -> str {
+    if phones.is_empty() {
+        return "Z"
+    }
+    let last_id = phones[phones.len() - 1].0
+    let Some(sym) = symbol_str(last_id) else {
+        return "Z"
+    }
+    match sym {
+        "en_S" | "en_Z" | "en_SH" | "en_ZH" | "en_CH" | "en_JH" => "IH0 Z",
+        "en_P" | "en_T" | "en_K" | "en_F" | "en_TH" => "S",
+        _ => "Z",
+    }
+}
+
+priv fn oov_english_g2p(word: str) -> Vec<(u8, u8)> {
+    let lower = std.text.ascii_lower_str(word)
+    let n = lower.len()
+    let arpa: Vec<str> = []
+    let i: u64 = 0
+    let assigned_stress = false
+
+    while i < n {
+        let rest: view str = lower[i..n]
+        if (rest.starts_with("ization") || rest.starts_with("isation")) && i + 7 == n {
+            arpa.push("AH0")
+            arpa.push("Z")
+            arpa.push("EY1")
+            arpa.push("SH")
+            arpa.push("AH0")
+            arpa.push("N")
+            assigned_stress = true
+            i += 7
+        } else if (rest.starts_with("izing") || rest.starts_with("ising")) && i + 5 == n {
+            push_oov_vowel("AY1", "AY2", mut assigned_stress, mut arpa)
+            arpa.push("Z")
+            arpa.push("IH0")
+            arpa.push("NG")
+            i += 5
+        } else if (rest.starts_with("ized") || rest.starts_with("ised")) && i + 4 == n {
+            push_oov_vowel("AY1", "AY2", mut assigned_stress, mut arpa)
+            arpa.push("Z")
+            arpa.push("D")
+            i += 4
+        } else if (rest.starts_with("ize") || rest.starts_with("ise")) && i + 3 == n {
+            push_oov_vowel("AY1", "AY2", mut assigned_stress, mut arpa)
+            arpa.push("Z")
+            i += 3
+        } else if rest.starts_with("tion") || rest.starts_with("sion") {
+            arpa.push("SH")
+            arpa.push("AH0")
+            arpa.push("N")
+            i += 4
+        } else if rest.starts_with("ing") && i + 3 == n {
+            arpa.push("IH0")
+            arpa.push("NG")
+            i += 3
+        } else if rest.starts_with("ed") && i + 2 == n && assigned_stress && !arpa.is_empty() {
+            let prev_tok = arpa[arpa.len() - 1]
+            if prev_tok == "T" || prev_tok == "D" {
+                arpa.push("IH0")
+                arpa.push("D")
+            } else if prev_tok == "P" || prev_tok == "K" || prev_tok == "F" || prev_tok == "TH"
+                || prev_tok == "S" || prev_tok == "SH" || prev_tok == "CH"
+            {
+                arpa.push("T")
+            } else {
+                arpa.push("D")
+            }
+            i += 2
+        } else if rest.starts_with("qua") {
+            arpa.push("K")
+            arpa.push("W")
+            push_oov_vowel("AA1", "AA0", mut assigned_stress, mut arpa)
+            i += 3
+        } else if rest.starts_with("igh") {
+            push_oov_vowel("AY1", "AY0", mut assigned_stress, mut arpa)
+            i += 3
+        } else if rest.starts_with("ch") {
+            arpa.push("CH")
+            i += 2
+        } else if rest.starts_with("sh") {
+            arpa.push("SH")
+            i += 2
+        } else if rest.starts_with("th") {
+            arpa.push("TH")
+            i += 2
+        } else if rest.starts_with("ph") {
+            arpa.push("F")
+            i += 2
+        } else if rest.starts_with("ng") {
+            arpa.push("NG")
+            i += 2
+        } else if rest.starts_with("ck") {
+            arpa.push("K")
+            i += 2
+        } else if rest.starts_with("qu") {
+            arpa.push("K")
+            arpa.push("W")
+            i += 2
+        } else if rest.starts_with("wh") {
+            arpa.push("W")
+            i += 2
+        } else if rest.starts_with("ee") || rest.starts_with("ea") {
+            push_oov_vowel("IY1", "IY0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("oo") {
+            push_oov_vowel("UW1", "UW0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("ai") || rest.starts_with("ay") {
+            push_oov_vowel("EY1", "EY0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("oi") || rest.starts_with("oy") {
+            push_oov_vowel("OY1", "OY0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("ou") || rest.starts_with("ow") {
+            push_oov_vowel("AW1", "AW0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("au") || rest.starts_with("aw") {
+            push_oov_vowel("AO1", "AO0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("oa") {
+            push_oov_vowel("OW1", "OW0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("er") || rest.starts_with("ir") || rest.starts_with("ur") {
+            push_oov_vowel("ER1", "ER0", mut assigned_stress, mut arpa)
+            i += 2
+        } else if rest.starts_with("ar") {
+            push_oov_vowel("AA1", "AA0", mut assigned_stress, mut arpa)
+            arpa.push("R")
+            i += 2
+        } else if rest.starts_with("or") {
+            push_oov_vowel("AO1", "AO0", mut assigned_stress, mut arpa)
+            arpa.push("R")
+            i += 2
+        } else {
+            let b = lower.byte(i)
+            if i + 1 < n && lower.byte(i + 1) == b && b != 'a' && b != 'e' && b != 'i' && b != 'o' && b != 'u' {
+                i += 1
+            }
+            match b {
+                'a' => push_oov_vowel("AE1", "AH0", mut assigned_stress, mut arpa),
+                'e' => {
+                    if !(i + 1 == n && assigned_stress) {
+                        push_oov_vowel("EH1", "IH0", mut assigned_stress, mut arpa)
+                    }
+                },
+                'i' => push_oov_vowel("IH1", "IH0", mut assigned_stress, mut arpa),
+                'o' => push_oov_vowel("AA1", "OW0", mut assigned_stress, mut arpa),
+                'u' => push_oov_vowel("AH1", "AH0", mut assigned_stress, mut arpa),
+                'y' => {
+                    if i == 0 {
+                        arpa.push("Y")
+                    } else {
+                        push_oov_vowel("IY1", "IY0", mut assigned_stress, mut arpa)
+                    }
+                },
+                'b' => arpa.push("B"),
+                'c' => {
+                    if i + 1 < n && (lower.byte(i + 1) == 'e' || lower.byte(i + 1) == 'i' || lower.byte(i + 1) == 'y') {
+                        arpa.push("S")
+                    } else {
+                        arpa.push("K")
+                    }
+                },
+                'd' => arpa.push("D"),
+                'f' => arpa.push("F"),
+                'g' => arpa.push("G"),
+                'h' => arpa.push("HH"),
+                'j' => arpa.push("JH"),
+                'k' => arpa.push("K"),
+                'l' => arpa.push("L"),
+                'm' => arpa.push("M"),
+                'n' => arpa.push("N"),
+                'p' => arpa.push("P"),
+                'q' => arpa.push("K"),
+                'r' => arpa.push("R"),
+                's' => arpa.push("S"),
+                't' => arpa.push("T"),
+                'v' => arpa.push("V"),
+                'w' => arpa.push("W"),
+                'x' => { arpa.push("K"); arpa.push("S") },
+                'z' => arpa.push("Z"),
+                _ => {},
+            }
+            i += 1
+        }
+    }
+
+    if arpa.is_empty() {
+        return spell_letters(word)
+    }
+    let out: Vec<(u8, u8)> = Vec.with_capacity(arpa.len())
+    for tok in arpa {
+        if parse_english_phone(tok) is .Some(pair) {
+            out.push(pair)
+        }
+    }
+    out
+}
+
+priv fn trim_en_token(token: str) -> str {
+    let n = token.len()
+    let start: u64 = 0
+    while start < n {
+        let b = token.byte(start)
+        if std.text.is_ascii_alnum(b) || b == '\'' || b == '-' {
+            break
+        }
+        start += 1
+    }
+    let end = n
+    while end > start {
+        let b = token.byte(end - 1)
+        if std.text.is_ascii_alnum(b) || b == '\'' || b == '-' {
+            break
+        }
+        end -= 1
+    }
+    let v: view str = token[start..end]
+    v.to_owned()
+}
+
+pub fn is_en_weak_function_word(token: str) -> bool {
+    let trimmed = trim_en_token(token)
+    if trimmed.is_empty() {
+        return false
+    }
+    let has_alpha = false
+    let has_lower = false
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if std.text.is_ascii_alpha(b) { has_alpha = true }
+        if std.text.is_ascii_lower(b) { has_lower = true }
+    }
+    // Never de-stress ALL-CAPS acronyms (`IT`, `US`, `OR`, `AM`, `AT`, `IN`).
+    if trimmed.len() >= 2 && has_alpha && !has_lower {
+        return false
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    match lower {
+        "a" | "an" | "the" | "some"
+        | "to" | "for" | "of" | "in" | "on" | "at" | "by" | "with" | "from" | "as" | "than" | "per"
+        | "and" | "or" | "but" | "that" | "if"
+        | "i" | "we" | "you" | "he" | "she" | "it" | "they" | "me" | "us" | "him" | "her" | "them"
+        | "my" | "your" | "his" | "our" | "their" | "its"
+        | "am" | "is" | "are" | "was" | "were" | "be" | "been"
+        | "have" | "has" | "had" | "do" | "does" | "did"
+        | "will" | "would" | "shall" | "should" | "can" | "could" | "must" => true,
+        _ => false,
+    }
+}
+
+pub fn is_en_weak_object_pronoun(token: str) -> bool {
+    let trimmed = trim_en_token(token)
+    if trimmed.is_empty() {
+        return false
+    }
+    let has_alpha = false
+    let has_lower = false
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if std.text.is_ascii_alpha(b) { has_alpha = true }
+        if std.text.is_ascii_lower(b) { has_lower = true }
+    }
+    if trimmed.len() >= 2 && has_alpha && !has_lower {
+        return false
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    match lower {
+        "me" | "you" | "him" | "her" | "it" | "us" | "them" => true,
+        _ => false,
+    }
+}
+
+pub fn CmuDict.phonemize_english_token(cmu: CmuDict, token: str) -> Vec<(u8, u8)> {
+    let trimmed = trim_en_token(token)
+    if trimmed.is_empty() {
+        return []
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    let has_alpha = false
+    let has_lower = false
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if std.text.is_ascii_alpha(b) { has_alpha = true }
+        if std.text.is_ascii_lower(b) { has_lower = true }
+    }
+    let is_all_upper = trimmed.len() >= 2 && has_alpha && !has_lower
+
+    // 1. Curated HK English lexicon
+    if lookup_hk_english(lower, is_all_upper) is .Some(arpa) {
+        return parse_arpabet_str(arpa)
+    }
+
+    // 2. Single ASCII letter
+    if trimmed.len() == 1 {
+        let b = trimmed.byte(0)
+        if std.text.is_ascii_alpha(b) {
+            if b == 'a' {
+                return parse_arpabet_str("AH0")
+            }
+            if letter_arpabet_str(b) is .Some(arpa) {
+                return parse_arpabet_str(arpa)
+            }
+        }
+    }
+
+    // 3. Embedded CMUdict lookup (exact, `'s`, regular & silent-e/doubled/y inflections)
+    if cmu.lookup(lower) is .Some(phones) {
+        return phones
+    }
+    if lower.ends_with("'s") && lower.len() > 2 {
+        let stem: view str = lower[0..(lower.len() - 2)]
+        if cmu.lookup(stem.to_owned()) is .Some(found) {
+            let tail = parse_arpabet_str(s_tail_arpa_from_phones(found))
+            let res = found
+            res.append_move(move tail)
+            return res
+        }
+    }
+    if lower.len() > 5 && lower.ends_with("ing") {
+        let stem: view str = lower[0..(lower.len() - 3)]
+        let base_opt = cmu.lookup(stem.to_owned())
+        if base_opt is .None {
+            base_opt = cmu.lookup("${stem}e")
+        }
+        if base_opt is .None && stem.len() >= 3 && stem.byte(stem.len() - 1) == stem.byte(stem.len() - 2) {
+            let undoub: view str = stem[0..(stem.len() - 1)]
+            base_opt = cmu.lookup(undoub.to_owned())
+        }
+        if base_opt is .Some(found) {
+            let tail = parse_arpabet_str("IH0 NG")
+            let res = found
+            res.append_move(move tail)
+            return res
+        }
+    }
+    if lower.len() > 4 && lower.ends_with("ed") {
+        let stem: view str = lower[0..(lower.len() - 2)]
+        let base_opt = cmu.lookup(stem.to_owned())
+        if base_opt is .None {
+            base_opt = cmu.lookup("${stem}e")
+        }
+        if base_opt is .None && lower.ends_with("ied") && lower.len() > 4 {
+            let ystem: view str = lower[0..(lower.len() - 3)]
+            base_opt = cmu.lookup("${ystem}y")
+        }
+        if base_opt is .None && stem.len() >= 3 && stem.byte(stem.len() - 1) == stem.byte(stem.len() - 2) {
+            let undoub: view str = stem[0..(stem.len() - 1)]
+            base_opt = cmu.lookup(undoub.to_owned())
+        }
+        if base_opt is .Some(found) {
+            let tail = parse_arpabet_str(ed_tail_arpa_from_phones(found))
+            let res = found
+            res.append_move(move tail)
+            return res
+        }
+    }
+    if lower.len() > 4 && lower.ends_with("es") {
+        let stem: view str = lower[0..(lower.len() - 2)]
+        let base_opt = cmu.lookup(stem.to_owned())
+        if base_opt is .None {
+            base_opt = cmu.lookup("${stem}e")
+        }
+        if base_opt is .None && lower.ends_with("ies") && lower.len() > 4 {
+            let ystem: view str = lower[0..(lower.len() - 3)]
+            base_opt = cmu.lookup("${ystem}y")
+        }
+        if base_opt is .Some(found) {
+            let tail = parse_arpabet_str(s_tail_arpa_from_phones(found))
+            let res = found
+            res.append_move(move tail)
+            return res
+        }
+    }
+    if lower.len() > 3 && lower.ends_with("s") {
+        let stem: view str = lower[0..(lower.len() - 1)]
+        if cmu.lookup(stem.to_owned()) is .Some(found) {
+            let tail = parse_arpabet_str(s_tail_arpa_from_phones(found))
+            let res = found
+            res.append_move(move tail)
+            return res
+        }
+    }
+
+    // 4. Hyphenated words
+    if trimmed.contains("-") {
+        let out: Vec<(u8, u8)> = []
+        for part in trimmed.split("-") {
+            if !part.is_empty() {
+                let sub = cmu.phonemize_english_token(part)
+                out.append_move(move sub)
+            }
+        }
+        if !out.is_empty() {
+            return out
+        }
+    }
+
+    // 5. CamelCase compound words
+    let camel_parts = split_camel_case(trimmed)
+    if camel_parts.len() > 1 {
+        let out: Vec<(u8, u8)> = []
+        for part in camel_parts {
+            let sub = cmu.phonemize_english_token(part)
+            out.append_move(move sub)
+        }
+        if !out.is_empty() {
+            return out
+        }
+    }
+
+    // 6. Short all-caps or vowel-less acronyms
+    let has_vowel = for i in 0..lower.len() {
+        let b = lower.byte(i)
+        if b == 'a' || b == 'e' || b == 'i' || b == 'o' || b == 'u' || b == 'y' {
+            break true
+        }
+    } else { false }
+    if (is_all_upper && trimmed.len() <= 5) || (!has_vowel && trimmed.len() <= 6) {
+        let spelled = spell_letters(trimmed)
+        if !spelled.is_empty() {
+            return spelled
+        }
+    }
+
+    // 7. Deterministic OOV English G2P fallback
+    oov_english_g2p(trimmed)
+}

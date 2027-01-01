@@ -1,0 +1,87 @@
+// C / WebAssembly (`wasm32-unknown-unknown --emit cdylib`) ABI exports for `yue_frontend`.
+// Uses `std.hot` opaque handles (zero mutable globals, zero `std.Unsafe`).
+namespace yue_frontend.wasm
+
+@derive(std.Json)
+priv struct WasmError {
+    error: str
+}
+
+/// Load `yue_lexicon.bin.zlib` + `en_cmudict.bin.zlib` once and return an opaque handle (`0` on error).
+@export("yue_frontend_load")
+pub fn yue_frontend_load(yue_zlib: [u8], cmu_zlib: [u8]) -> u64 {
+    let fe_res = try yue_frontend.YueFrontend.from_zlib(yue_zlib, cmu_zlib)
+    match move fe_res {
+        .Ok(fe) => {
+            match std.hot.try_box_new(move fe) {
+                .Ok(handle) => handle,
+                .Err(_) => 0,
+            }
+        },
+        .Err(_) => 0,
+    }
+}
+
+/// Free a previously loaded `YueFrontend` handle (`1` if freed, `0` if invalid).
+@export("yue_frontend_free")
+pub fn yue_frontend_free(handle: u64) -> u32 {
+    if std.hot.try_box_drop<yue_frontend.YueFrontend>(handle) { 1 } else { 0 }
+}
+
+priv fn write_out_bytes(src: [u8], mut out_buf: [u8], mut out_len: u32) -> i32 {
+    let n = src.len()
+    out_len = n.to_u32()
+    if n > out_buf.len() {
+        return -3
+    }
+    for i in 0..n {
+        out_buf[i] = src[i]
+    }
+    0
+}
+
+/// Process UTF-8 `text` under `policy_code` (`0` = `split_closures`, `1` = `atomic_unclamped`).
+/// Writes JSON result into `out_buf` and byte length into `out_len`.
+/// Returns: `0` ok, `-1` invalid handle/policy, `-2` validation/UTF-8 error (JSON error in `out_buf`), `-3` buffer too small.
+@export("yue_frontend_process_json")
+pub fn yue_frontend_process_json(
+    handle: u64,
+    text: [u8],
+    policy_code: u32,
+    mut out_buf: [u8],
+    mut out_len: u32,
+) -> i32 {
+    let policy = match policy_code {
+        0 => yue_frontend.ClosurePolicy.SplitClosures,
+        1 => yue_frontend.ClosurePolicy.AtomicUnclamped,
+        _ => {
+            out_len = 0
+            return -1
+        },
+    }
+    let text_str = try { std.text.from_utf8_slice(text)? } catch {
+        std.Malformed { .. } => {
+            let err_json = std.json.encode(WasmError { error: "invalid UTF-8 input" })
+            let _ = write_out_bytes(std.bytes.of_str(err_json).view_of(), mut out_buf, mut out_len)
+            return -2
+        },
+    }
+    let opt = std.hot.try_with_box<yue_frontend.YueFrontend, (bool, str)>(handle) { fe =>
+        try {
+            let res = fe.process(text_str, policy)?
+            (true, std.json.encode(res))
+        } catch {
+            yue_frontend.ValidationError { message } => (false, std.json.encode(WasmError { error: message })),
+        }
+    }
+    match opt {
+        .Some((ok, json_str)) => {
+            let rc = write_out_bytes(std.bytes.of_str(json_str).view_of(), mut out_buf, mut out_len)
+            if rc != 0 { rc } else if ok { 0 } else { -2 }
+        },
+        .None => {
+            out_len = 0
+            -1
+        },
+    }
+}

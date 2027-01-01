@@ -1,0 +1,267 @@
+// Zero-import WebAssembly (`wasm32-unknown-unknown --emit cdylib`) exports for Blood `chibi_tts`.
+namespace chibi_tts.wasm
+
+@derive(std.Json)
+priv struct WasmSynthReq {
+    ids: Vec<u64> = []
+    stress: Vec<u64> = []
+    voice: u64 = 0
+    speed: f32 = 1.0
+    pitch_shift: f32 = 0.0
+    pitch_range: f32 = 1.0
+    seed: u32 = 0
+    noise: Option<Vec<f32>> = .None
+    phase_white: Option<Vec<f32>> = .None
+    durations: Option<Vec<u64>> = .None
+}
+
+@derive(std.Json)
+priv struct WasmResult {
+    input_layout: str
+    input_devoice: str
+    closure_policy: Option<str>
+    contract_sha256: Option<str>
+    voices: Vec<str>
+    vowel_symbols: Vec<str>
+    not_phone_symbols: Vec<str>
+    durations: Vec<u64>
+    audio: Vec<f32>
+}
+
+@derive(std.Json)
+priv struct WasmEnvelope {
+    ok: bool
+    error: Option<str> = .None
+    result: Option<WasmResult> = .None
+}
+
+priv fn write_bytes(src: [u8], mut out_buf: [u8], mut out_len: u32) -> i32 {
+    let n = src.len()
+    out_len = n.to_u32()
+    if n > out_buf.len() {
+        return -3
+    }
+    for i in 0..n {
+        out_buf[i] = src[i]
+    }
+    0
+}
+
+priv fn run_model_json(model: chibi_tts.Model, req_bytes: [u8]) -> (bool, str) {
+    let req_str = try { std.text.from_utf8_slice(req_bytes)? } catch {
+        std.Malformed { .. } => return (false, std.json.encode(WasmEnvelope { ok: false, error: .Some("invalid UTF-8 request") })),
+    }
+    let req = try { std.json.decode<WasmSynthReq>(req_str)? } catch {
+        e => return (false, std.json.encode(WasmEnvelope { ok: false, error: .Some("invalid JSON: ${e.format()}") })),
+    }
+
+    let c = model.config
+    let vowel_symbols: Vec<str> = []
+    let not_phone_symbols: Vec<str> = []
+    for i in 0..c.symbols.len() {
+        if c.vowels[i] { vowel_symbols.push(c.symbols[i].clone()) }
+        if !c.phones[i] { not_phone_symbols.push(c.symbols[i].clone()) }
+    }
+
+    if req.ids.is_empty() {
+        let res = WasmResult {
+            input_layout: c.input_layout.clone(),
+            input_devoice: c.input_devoice.clone(),
+            closure_policy: c.closure_policy.clone(),
+            contract_sha256: c.contract_sha256.clone(),
+            voices: c.voices.clone(),
+            vowel_symbols,
+            not_phone_symbols,
+            durations: [],
+            audio: [],
+        }
+        return (true, std.json.encode(WasmEnvelope { ok: true, result: .Some(move res) }))
+    }
+
+    let opts = chibi_tts.SynthOptions {
+        voice: req.voice,
+        speed: req.speed,
+        pitch_shift: req.pitch_shift,
+        pitch_range: req.pitch_range,
+        seed: req.seed,
+    }
+    try {
+        let pair = model.stages(
+            req.ids.view_of(),
+            req.stress.view_of(),
+            opts,
+            req.noise,
+            req.phase_white,
+            req.durations,
+        )?
+        let out = pair.0
+        let res = WasmResult {
+            input_layout: c.input_layout.clone(),
+            input_devoice: c.input_devoice.clone(),
+            closure_policy: c.closure_policy.clone(),
+            contract_sha256: c.contract_sha256.clone(),
+            voices: c.voices.clone(),
+            vowel_symbols,
+            not_phone_symbols,
+            durations: move out.durations,
+            audio: move out.audio,
+        }
+        (true, std.json.encode(WasmEnvelope { ok: true, result: .Some(move res) }))
+    } catch {
+        chibi_tts.GgufError { message } => {
+            (false, std.json.encode(WasmEnvelope { ok: false, error: .Some(message) }))
+        },
+    }
+}
+
+/// Load a GGUF model once into an opaque handle (`0` on error).
+@export("chibi_tts_load")
+pub fn chibi_tts_load(gguf_bytes: [u8]) -> u64 {
+    let res = try chibi_tts.Model.from_bytes(gguf_bytes)
+    match move res {
+        .Ok(model) => {
+            match std.hot.try_box_new(move model) {
+                .Ok(h) => h,
+                .Err(_) => 0,
+            }
+        },
+        .Err(_) => 0,
+    }
+}
+
+/// Free a previously loaded model handle (`1` if freed, `0` if invalid).
+@export("chibi_tts_free")
+pub fn chibi_tts_free(handle: u64) -> u32 {
+    if std.hot.try_box_drop<chibi_tts.Model>(handle) { 1 } else { 0 }
+}
+
+/// Synthesize on a previously loaded model handle (JSON request/response).
+@export("chibi_tts_synthesize_json")
+pub fn chibi_tts_synthesize_json(
+    handle: u64,
+    req_json: [u8],
+    mut out_buf: [u8],
+    mut out_len: u32,
+) -> i32 {
+    let opt = std.hot.try_with_box<chibi_tts.Model, (bool, str)>(handle) { model =>
+        run_model_json(model, req_json)
+    }
+    match opt {
+        .Some((ok, json_str)) => {
+            let rc = write_bytes(std.bytes.of_str(json_str).view_of(), mut out_buf, mut out_len)
+            if rc != 0 { rc } else if ok { 0 } else { -2 }
+        },
+        .None => {
+            out_len = 0
+            -1
+        },
+    }
+}
+
+/// One-shot GGUF load + verify/synthesize (mirrors `m0-wasm::verify_gguf`, returning exact error JSON on bad GGUF).
+@export("chibi_tts_verify_json")
+pub fn chibi_tts_verify_json(
+    gguf_bytes: [u8],
+    req_json: [u8],
+    mut out_buf: [u8],
+    mut out_len: u32,
+) -> i32 {
+    let model = try { chibi_tts.Model.from_bytes(gguf_bytes)? } catch {
+        chibi_tts.GgufError { message } => {
+            let env = std.json.encode(WasmEnvelope { ok: false, error: .Some(message) })
+            let rc = write_bytes(std.bytes.of_str(env).view_of(), mut out_buf, mut out_len)
+            return if rc != 0 { rc } else { -2 }
+        },
+    }
+    let pair = run_model_json(model, req_json)
+    let rc = write_bytes(std.bytes.of_str(pair.1).view_of(), mut out_buf, mut out_len)
+    if rc != 0 { rc } else if pair.0 { 0 } else { -2 }
+}
+
+/// Zero-JSON raw float32 PCM synthesis on a previously loaded model handle.
+/// Pass `(NULL, 0)` for `durations_override` to use predicted durations.
+/// Writes 24 kHz float32 samples into `out_pcm`, total sample count into `out_samples`,
+/// and per-token frame durations into `out_durations` (if `out_durations.len() >= ids.len()`).
+/// Returns: `0` ok, `-1` invalid handle, `-2` synthesis error, `-3` `out_pcm` too small (check `out_samples`).
+@export("chibi_tts_synthesize_pcm")
+pub fn chibi_tts_synthesize_pcm(
+    handle: u64,
+    ids: [u32],
+    stress: [u32],
+    durations_override: [u32],
+    voice: u32,
+    speed: f32,
+    pitch_shift: f32,
+    pitch_range: f32,
+    seed: u32,
+    mut out_pcm: [f32],
+    mut out_samples: u32,
+    mut out_durations: [u32],
+) -> i32 {
+    let ids64: Vec<u64> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() {
+        ids64.push(ids[i].to_u64())
+    }
+    let stress64: Vec<u64> = Vec.with_capacity(stress.len())
+    for i in 0..stress.len() {
+        stress64.push(stress[i].to_u64())
+    }
+    let dur_opt: Option<Vec<u64>> = if !durations_override.is_empty() {
+        let dv: Vec<u64> = Vec.with_capacity(durations_override.len())
+        for i in 0..durations_override.len() {
+            dv.push(durations_override[i].to_u64())
+        }
+        .Some(move dv)
+    } else {
+        .None
+    }
+    let opts = chibi_tts.SynthOptions {
+        voice: voice.to_u64(),
+        speed,
+        pitch_shift,
+        pitch_range,
+        seed,
+    }
+    let opt = std.hot.try_with_box<chibi_tts.Model, Option<chibi_tts.SynthOutput>>(handle) { model =>
+        try {
+            let pair = model.stages(
+                ids64.view_of(),
+                stress64.view_of(),
+                opts,
+                .None,
+                .None,
+                dur_opt,
+            )?
+            .Some(move pair.0)
+        } catch {
+            chibi_tts.GgufError { .. } => .None,
+        }
+    }
+    match opt {
+        .None => {
+            out_samples = 0
+            -1
+        },
+        .Some(.None) => {
+            out_samples = 0
+            -2
+        },
+        .Some(.Some(out)) => {
+            let n_samples = out.audio.len()
+            out_samples = n_samples.to_u32()
+            let n_durs = out.durations.len()
+            if out_durations.len() >= n_durs {
+                for i in 0..n_durs {
+                    out_durations[i] = out.durations[i].to_u32()
+                }
+            }
+            if n_samples > out_pcm.len() {
+                return -3
+            }
+            for i in 0..n_samples {
+                out_pcm[i] = out.audio[i]
+            }
+            0
+        },
+    }
+}

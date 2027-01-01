@@ -1,0 +1,17 @@
+// AUTO-GENERATED from contracts/yue_l1_1.json. Do not edit by hand.
+namespace chibi_tts
+
+pub const CONTRACT_SHA256: str = "a454d520a4899ffc3d38d7582a70b4f524f4a66ea9eb7e3a13fab49b007b18b1"
+pub const LAYOUT_YUE_L1_1: str = "yue-l1-1"
+pub const DEVOICE_YUE: str = "none"
+pub const PITCH_VALUES: u8 = 9
+pub const SYMBOL_COUNT: u64 = 136
+pub const POLICY_SPLIT_CLOSURES: str = "split_closures"
+pub const POLICY_ATOMIC_UNCLAMPED: str = "atomic_unclamped"
+
+pub const SYMBOLS: [str; 136] = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>", "#1", "#2", ",", ".", "?", "!", "—", "…", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "ng", "h", "gw", "kw", "w", "z", "c", "s", "j", "aa", "aai", "aau", "aam", "aan", "aang", "aap", "aat", "aak", "a", "ai", "au", "am", "an", "ang", "ap", "at", "ak", "e", "ei", "eu", "em", "en", "eng", "ep", "et", "ek", "i", "iu", "im", "in", "ing", "ip", "it", "ik", "o", "oi", "ou", "on", "ong", "ot", "ok", "u", "ui", "um", "un", "ung", "up", "ut", "uk", "oe", "oeng", "oek", "oet", "eoi", "eon", "eot", "yu", "yun", "yut", "m_syl", "ng_syl", "p_cl", "t_cl", "k_cl", "en_AA", "en_AE", "en_AH", "en_AO", "en_AW", "en_AY", "en_EH", "en_ER", "en_EY", "en_IH", "en_IY", "en_OW", "en_OY", "en_UH", "en_UW", "en_B", "en_CH", "en_D", "en_DH", "en_F", "en_G", "en_HH", "en_JH", "en_K", "en_L", "en_M", "en_N", "en_NG", "en_P", "en_R", "en_S", "en_SH", "en_T", "en_TH", "en_V", "en_W", "en_Y", "en_Z", "en_ZH"]
+pub const YUE_NOT_PHONES: [str; 12] = ["<pad>", "<bos>", "<eos>", "<sp>", "#1", "#2", ",", ".", "?", "!", "—", "…"]
+pub const YUE_CHECKED_FINALS: [str; 21] = ["aap", "aat", "aak", "ap", "at", "ak", "ep", "et", "ek", "ip", "it", "ik", "ot", "ok", "up", "ut", "uk", "oek", "oet", "eot", "yut"]
+pub const YUE_CHECKED_CLOSURES: [str; 3] = ["p_cl", "t_cl", "k_cl"]
+pub const YUE_VOWELS_SPLIT_CLOSURES: [str; 77] = ["aa", "aai", "aau", "aam", "aan", "aang", "aap", "aat", "aak", "a", "ai", "au", "am", "an", "ang", "ap", "at", "ak", "e", "ei", "eu", "em", "en", "eng", "ep", "et", "ek", "i", "iu", "im", "in", "ing", "ip", "it", "ik", "o", "oi", "ou", "on", "ong", "ot", "ok", "u", "ui", "um", "un", "ung", "up", "ut", "uk", "oe", "oeng", "oek", "oet", "eoi", "eon", "eot", "yu", "yun", "yut", "m_syl", "ng_syl", "en_AA", "en_AE", "en_AH", "en_AO", "en_AW", "en_AY", "en_EH", "en_ER", "en_EY", "en_IH", "en_IY", "en_OW", "en_OY", "en_UH", "en_UW"]
+pub const YUE_VOWELS_ATOMIC_UNCLAMPED: [str; 56] = ["aa", "aai", "aau", "aam", "aan", "aang", "a", "ai", "au", "am", "an", "ang", "e", "ei", "eu", "em", "en", "eng", "i", "iu", "im", "in", "ing", "o", "oi", "ou", "on", "ong", "u", "ui", "um", "un", "ung", "oe", "oeng", "eoi", "eon", "yu", "yun", "m_syl", "ng_syl", "en_AA", "en_AE", "en_AH", "en_AO", "en_AW", "en_AY", "en_EH", "en_ER", "en_EY", "en_IH", "en_IY", "en_OW", "en_OY", "en_UH", "en_UW"]

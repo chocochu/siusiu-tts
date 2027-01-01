@@ -1,0 +1,280 @@
+// Source-filter DSP: paired-frame STFT cepstrum filter, band-limited pulse train, edge gain,
+// counter-based Box-Muller Gaussian PRNG, and smoothed phase noise field.
+namespace chibi_tts
+
+priv const PHASE_STEPS: i64 = 16_777_216 // 1 << 24
+
+priv fn next_even(n: u64) -> u64 {
+    if n % 2 == 0 { n } else { n + 1 }
+}
+
+/// Filter `source` frame-by-frame with `exp(FFT(cepstrum))` using paired complex FFTs.
+/// If `has_phase` is true, adds `phase_field_buf[frame * phase_bins + k]` to bin `k` phase.
+pub fn filter_stft(
+    source: [f32],
+    fft: Fft,
+    hop: u64,
+    frames: u64,
+    fill_cepstrum: (u64, mut [f32]) -> (),
+    phase_buf: [f32],
+    phase_bins: u64,
+) -> Vec<f32> {
+    let size = fft.size
+    let half = size / 2
+    let has_phase = phase_bins > 0 && !phase_buf.is_empty()
+
+    let re = Vec.filled<f32>(size, 0.0)
+    let im = Vec.filled<f32>(size, 0.0)
+    let cr = Vec.filled<f32>(size, 0.0)
+    let ci = Vec.filled<f32>(size, 0.0)
+    let sum = Vec.filled<f32>(next_even(frames) * hop + size, 0.0)
+    let src_len = source.len()
+
+    let f: u64 = 0
+    while f < frames {
+        let pair = f + 1 < frames
+        for n in 0..size {
+            let at0 = f * hop + n
+            re[n] = if at0 >= half && (at0 - half) < src_len {
+                source[at0 - half] * fft.window[n]
+            } else {
+                0.0
+            }
+            if pair {
+                let at1 = (f + 1) * hop + n
+                im[n] = if at1 >= half && (at1 - half) < src_len {
+                    source[at1 - half] * fft.window[n]
+                } else {
+                    0.0
+                }
+            } else {
+                im[n] = 0.0
+            }
+        }
+        fft.run(mut re.view_of_mut(), mut im.view_of_mut())
+
+        for n in 0..size {
+            cr[n] = 0.0
+            ci[n] = 0.0
+        }
+        fill_cepstrum(f, mut cr.view_of_mut())
+        if pair {
+            fill_cepstrum(f + 1, mut ci.view_of_mut())
+        }
+        fft.run(mut cr.view_of_mut(), mut ci.view_of_mut())
+
+        for k in 0..=half {
+            let m = (size - k) % size
+            let sp0_re = (re[k] + re[m]) * 0.5
+            let sp0_im = (im[k] - im[m]) * 0.5
+            let sp1_re = (im[k] + im[m]) * 0.5
+            let sp1_im = (re[m] - re[k]) * 0.5
+
+            let c0_g = (cr[k] + cr[m]) * 0.5
+            let c0_a = (ci[k] - ci[m]) * 0.5 + if has_phase { phase_buf[f * phase_bins + k] } else { 0.0 }
+            let g0 = fast_exp(std.f32.clamp(c0_g, -14.0, 6.0))
+            let sc0 = fast_sin_cos(c0_a)
+            let gc0 = g0 * sc0.1
+            let gs0 = g0 * sc0.0
+            let p = sp0_re * gc0 - sp0_im * gs0
+            let q = if k == 0 || k == half { 0.0 } else { sp0_re * gs0 + sp0_im * gc0 }
+
+            let c1_g = (ci[k] + ci[m]) * 0.5
+            let c1_a = (cr[m] - cr[k]) * 0.5 + if has_phase && pair { phase_buf[(f + 1) * phase_bins + k] } else { 0.0 }
+            let g1 = fast_exp(std.f32.clamp(c1_g, -14.0, 6.0))
+            let sc1 = fast_sin_cos(c1_a)
+            let gc1 = g1 * sc1.1
+            let gs1 = g1 * sc1.0
+            let r = sp1_re * gc1 - sp1_im * gs1
+            let s = if k == 0 || k == half { 0.0 } else { sp1_re * gs1 + sp1_im * gc1 }
+
+            re[k] = p - s
+            im[k] = -q - r
+            if m != k {
+                re[m] = p + s
+                im[m] = q - r
+            }
+        }
+
+        fft.run(mut re.view_of_mut(), mut im.view_of_mut())
+        let scale = 1.0 / size.to_f32()
+        for n in 0..size {
+            let wn = scale * fft.window[n]
+            sum[f * hop + n] = sum[f * hop + n] + re[n] * wn
+            sum[(f + 1) * hop + n] = sum[(f + 1) * hop + n] - im[n] * wn
+        }
+        f += 2
+    }
+
+    let weight = Vec.filled<f32>(frames * hop + size, 0.0)
+    for fr in 0..frames {
+        for n in 0..size {
+            let w = fft.window[n]
+            weight[fr * hop + n] = weight[fr * hop + n] + w * w
+        }
+    }
+    let out: Vec<f32> = Vec.with_capacity(src_len)
+    for n in 0..src_len {
+        out.push(sum[n + half] / weight[n + half])
+    }
+    out
+}
+
+/// Band-limited unit-power pulse train with log-F0 interpolation and 24-bit carried phase.
+pub fn pulse_train(f0: [f32], sample_rate: f32, hop: u64, limit: f32) -> Vec<f32> {
+    let frames = f0.len()
+    let knots: Vec<f32> = Vec.with_capacity(frames + 1)
+    for i in 0..=frames {
+        let idx = std.num.min(i, frames - 1)
+        knots.push(std.f32.ln(std.f32.max(f0[idx], 1.0)))
+    }
+    let two_pi = (2.0 * std.f64.PI).to_f32()
+    let top = limit * sample_rate
+    let out = Vec.filled<f32>(frames * hop, 0.0)
+    let frequency = Vec.filled<f32>(hop, 0.0)
+    let within = Vec.filled<f32>(hop, 0.0)
+    let hop_f = hop.to_f32()
+    let phase_steps_f = PHASE_STEPS.to_f32()
+    let carried: i64 = 0
+
+    for t in 0..frames {
+        let rem = carried % PHASE_STEPS
+        let pos_carried = if rem < 0 { rem + PHASE_STEPS } else { rem }
+        let start = pos_carried.to_f32() / phase_steps_f
+
+        let kt = knots[t]
+        let kt1 = knots[t + 1]
+        for j in 0..hop {
+            let ramp = j.to_f32() / hop_f
+            frequency[j] = fast_exp(kt * (1.0 - ramp) + kt1 * ramp)
+        }
+
+        // Accumulate within-frame phase in f64 (matching PyTorch CPU cumsum & chibi-tts)
+        let acc: f64 = 0.0
+        for j in 0..hop {
+            acc += (frequency[j] / sample_rate).to_f64()
+            within[j] = acc.to_f32()
+        }
+
+        let base = t * hop
+        for j in 0..hop {
+            let w = within[j]
+            let f = frequency[j]
+            let cycles = w + start
+            let theta = two_pi * (cycles - std.f32.floor(cycles))
+            let harmonics = std.f32.max(top / f, 1.0)
+            let whole = std.f32.floor(harmonics)
+            let below = 2.0 * fast_sin_cos(theta * 0.5).0
+            let core = if std.f32.abs(below) < 1e-6 {
+                whole
+            } else {
+                fast_sin_cos((whole + 0.5) * theta).0 / below - 0.5
+            }
+            let frac_term = (harmonics - whole) * fast_sin_cos((whole + 1.0) * theta).1
+            out[base + j] = (core + frac_term) * std.f32.sqrt(2.0 / harmonics)
+        }
+
+        let last_w = within[hop - 1]
+        let delta = std.f32.round_ties_even((last_w - std.f32.floor(last_w)) * phase_steps_f).to_i64()
+        carried += delta
+    }
+    out
+}
+
+/// Silence first quarter of leading edge token, raised-cosine rise in second quarter; mirror at end.
+pub fn edge_gain(mut audio: [f32], lead: u64, trail: u64, hop: u64) {
+    let quarter_lead = (lead * hop).to_f32() / 4.0
+    let quarter_trail = (trail * hop).to_f32() / 4.0
+    let end = audio.len().to_f32()
+    let q_lead_den = std.f32.max(quarter_lead, 1.0)
+    let q_trail_den = std.f32.max(quarter_trail, 1.0)
+
+    for n in 0..audio.len() {
+        let pos = n.to_f32()
+        let up = if quarter_lead > 0.0 { (pos - quarter_lead) / q_lead_den } else { 1.0 }
+        let down = if quarter_trail > 0.0 { (end - quarter_trail - pos) / q_trail_den } else { end - pos }
+        if up >= 1.0 && down >= 1.0 {
+            continue
+        }
+        let ru = 0.5 - 0.5 * std.f32.cos(std.f32.PI * std.f32.clamp(up, 0.0, 1.0))
+        let rd = 0.5 - 0.5 * std.f32.cos(std.f32.PI * std.f32.clamp(down, 0.0, 1.0))
+        audio[n] = audio[n] * ru * rd
+    }
+}
+
+@overflow(wrap)
+priv fn prng_uniform(seed: u32, k: u32) -> f32 {
+    let state = seed + 0x9E37_79B9u32 + 0x6D2B_79F5u32 * (k + 1u32)
+    let z = (state ^ (state >> 15u32)) * (state | 1u32)
+    z = z ^ (z + ((z ^ (z >> 7u32)) * (z | 61u32)))
+    ((z ^ (z >> 14u32)) >> 8u32).to_f32() * (1.0 / 16_777_216.0)
+}
+
+/// Standard normal counter-based Box-Muller PRNG (exact bit-for-bit match with chibi-tts & smolpica_tts).
+pub fn gaussian(count: u64, seed: u32) -> Vec<f32> {
+    let two_pi = (2.0 * std.f64.PI).to_f32()
+    let pairs = next_even(count) / 2
+    let out: Vec<f32> = Vec.with_capacity(pairs * 2)
+    for k in 0..pairs {
+        let k2 = (2 * k).to_u32()
+        let u0 = prng_uniform(seed, k2)
+        let u1 = prng_uniform(seed, k2 + 1u32)
+        let radius = std.f32.sqrt(-2.0 * fast_ln(1.0 - u0))
+        let sc = fast_sin_cos(two_pi * u1)
+        out.push(radius * sc.1)
+        out.push(radius * sc.0)
+    }
+    out.truncate(count)
+    out
+}
+
+/// Time-smoothed Hann phase noise field [steps, bins].
+pub fn phase_field(
+    white: [f32],
+    bins: u64,
+    smooth: u64,
+    depth: f32,
+    start: f32,
+    full: f32,
+    sample_rate: f32,
+    fft_size: u64,
+) -> Vec<f32> {
+    let width = 2 * smooth + 1
+    let kernel64: Vec<f64> = Vec.with_capacity(width)
+    let norm_sq: f64 = 0.0
+    let den = (width + 2).to_f64()
+    for n in 1..=width {
+        let kv = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * n.to_f64() / den)
+        kernel64.push(kv)
+        norm_sq += kv * kv
+    }
+    let norm = std.f64.sqrt(norm_sq)
+    let kernel: Vec<f32> = Vec.with_capacity(width)
+    for i in 0..width {
+        kernel.push((kernel64[i] / norm).to_f32())
+    }
+
+    let steps = white.len() / bins - (width - 1)
+    let bin_hz = sample_rate / fft_size.to_f32()
+    let span_hz = full - start
+    let ramp: Vec<f32> = Vec.with_capacity(bins)
+    for k in 0..bins {
+        ramp.push(std.f32.clamp((k.to_f32() * bin_hz - start) / span_hz, 0.0, 1.0))
+    }
+
+    let out = Vec.filled<f32>(steps * bins, 0.0)
+    for s in 0..steps {
+        let sb = s * bins
+        for j in 0..width {
+            let wj = kernel[j]
+            let wb = (s + j) * bins
+            for k in 0..bins {
+                out[sb + k] = out[sb + k] + wj * white[wb + k]
+            }
+        }
+        for k in 0..bins {
+            out[sb + k] = out[sb + k] * depth * ramp[k]
+        }
+    }
+    out
+}

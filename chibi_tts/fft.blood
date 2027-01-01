@@ -1,0 +1,88 @@
+// Radix-2 Cooley-Tukey FFT and periodic Hann window for the source-filter vocoder.
+namespace chibi_tts
+
+pub struct FftStage {
+    pub cos: Vec<f32>
+    pub sin: Vec<f32>
+}
+
+pub struct Fft {
+    pub size: u64
+    pub stages: Vec<FftStage>
+    pub reversed: Vec<u32>
+    pub window: Vec<f32>
+}
+
+pub fn Fft.new(size: u64) -> Fft {
+    assert size >= 8 && (size & (size - 1)) == 0
+    let bits = std.u32.trailing_zeros(size.to_u32())
+    let stages: Vec<FftStage> = Vec.with_capacity(bits.to_u64())
+    for st in 1..=bits.to_u64() {
+        let span = 1u64 << st
+        let half = span / 2
+        let cos_v: Vec<f32> = Vec.with_capacity(half)
+        let sin_v: Vec<f32> = Vec.with_capacity(half)
+        let span_f = span.to_f64()
+        for k in 0..half {
+            let angle = -2.0 * std.f64.PI * k.to_f64() / span_f
+            cos_v.push(std.f64.cos(angle).to_f32())
+            sin_v.push(std.f64.sin(angle).to_f32())
+        }
+        stages.push(FftStage { cos: move cos_v, sin: move sin_v })
+    }
+
+    let reversed: Vec<u32> = Vec.with_capacity(size)
+    let shift = 32 - bits
+    for i in 0..size {
+        reversed.push(std.u32.reverse_bits(i.to_u32()) >> shift)
+    }
+
+    let window: Vec<f32> = Vec.with_capacity(size)
+    let size_f = size.to_f64()
+    for n in 0..size {
+        let w = 0.5 - 0.5 * std.f64.cos(2.0 * std.f64.PI * n.to_f64() / size_f)
+        window.push(w.to_f32())
+    }
+
+    Fft { size, stages, reversed, window }
+}
+
+/// In-place forward radix-2 FFT.
+pub fn Fft.run(fft: Fft, mut re: [f32], mut im: [f32]) {
+    let n = fft.size
+    for i in 0..n {
+        let j = fft.reversed[i].to_u64()
+        if i < j {
+            let tr = re[i]
+            re[i] = re[j]
+            re[j] = tr
+            let ti = im[i]
+            im[i] = im[j]
+            im[j] = ti
+        }
+    }
+
+    for s_idx in 0..fft.stages.len() {
+        let stage = fft.stages[s_idx]
+        let half = stage.cos.len()
+        let step = 2 * half
+        let first: u64 = 0
+        while first < n {
+            for k in 0..half {
+                let a = first + k
+                let b = a + half
+                let c = stage.cos[k]
+                let s = stage.sin[k]
+                let rb = re[b]
+                let ib = im[b]
+                let x = rb * c - ib * s
+                let y = rb * s + ib * c
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] = re[a] + x
+                im[a] = im[a] + y
+            }
+            first += step
+        }
+    }
+}

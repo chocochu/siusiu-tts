@@ -1,0 +1,871 @@
+// Hong Kong Cantonese + English text normalization (`tn.blood`).
+// Mirrors `yue_frontend/src/tn.rs` 1-to-1 with ellipsis-safe fullwidth/HK-compatibility normalization.
+namespace yue_frontend
+
+priv const ELLIPSIS_SENTINEL: u32 = 0xE000
+
+priv fn is_ascii_digit_cp(c: u32) -> bool {
+    c >= 0x30 && c <= 0x39
+}
+
+priv fn is_ascii_alpha_cp(c: u32) -> bool {
+    (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
+}
+
+priv fn is_ascii_alnum_cp(c: u32) -> bool {
+    is_ascii_alpha_cp(c) || is_ascii_digit_cp(c)
+}
+
+priv fn to_ascii_lower_cp(c: u32) -> u32 {
+    if c >= 0x41 && c <= 0x5A { c + 32 } else { c }
+}
+
+priv fn str_to_scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.len())
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}
+
+priv fn scalars_to_str(xs: Vec<u32>, start: u64, end: u64) -> str {
+    let b = std.text.Builder.new()
+    for i in start..end {
+        let _ = b.push_scalar(xs[i])
+    }
+    b.finish()
+}
+
+priv fn digit_scalar(d: u8) -> u32 {
+    match d {
+        0 => 0x96F6, // 零
+        1 => 0x4E00, // 一
+        2 => 0x4E8C, // 二
+        3 => 0x4E09, // 三
+        4 => 0x56DB, // 四
+        5 => 0x4E94, // 五
+        6 => 0x516D, // 六
+        7 => 0x4E03, // 七
+        8 => 0x516B, // 八
+        9 => 0x4E5D, // 九
+        _ => 0x96F6,
+    }
+}
+
+priv fn is_hk_classifier(c: u32) -> bool {
+    match c {
+        0x500B | 0x4E2A | 0x96BB | 0x53EA | 0x6B21 | 0x65E5 | 0x5E74 | 0x9EDE | 0x70B9 |
+        0x868A | 0x6BEB | 0x4ED9 | 0x676F | 0x4EFD | 0x90E8 | 0x9593 | 0x95F4 | 0x689D |
+        0x6761 | 0x5F35 | 0x5F20 | 0x672C | 0x4F4D | 0x53E5 | 0x4EF6 | 0x7897 | 0x789F |
+        0x76D2 | 0x67B6 | 0x652F | 0x679D | 0x7C92 | 0x584A | 0x5757 | 0x5C0D | 0x5BF9 |
+        0x96D9 | 0x53CC | 0x5957 | 0x5C64 | 0x5C42 | 0x6A13 | 0x697C | 0x5EA6 => true,
+        _ => false,
+    }
+}
+
+priv fn next_starts_with_classifier(chars: Vec<u32>, idx: u64) -> bool {
+    if idx >= chars.len() {
+        return false
+    }
+    if is_hk_classifier(chars[idx]) {
+        return true
+    }
+    let end = std.num.min(chars.len(), idx + 3)
+    let tail = scalars_to_str(chars, idx, end)
+    tail.starts_with("分鐘") || tail.starts_with("分钟") ||
+    tail.starts_with("小時") || tail.starts_with("小时") ||
+    tail.starts_with("星期") || tail.starts_with("禮拜") ||
+    tail.starts_with("礼拜") || tail.starts_with("個月") || tail.starts_with("个月")
+}
+
+/// Convert a string of ASCII digits digit-by-digit (`2026` -> `二零二六`).
+pub fn digits_to_yue(s: str) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..s.len() {
+        let ch = s.byte(i)
+        if ch >= '0' && ch <= '9' {
+            let _ = b.push_scalar(digit_scalar(ch - '0'))
+        }
+    }
+    b.finish()
+}
+
+priv fn under_10000_to_yue(n: u64, leading_zero_needed: bool) -> str {
+    if n == 0 {
+        return ""
+    }
+    let b = std.text.Builder.new()
+    let divs: [u64; 4] = [1000, 100, 10, 1]
+    let units: [u32; 4] = [0x5343, 0x767E, 0x5341, 0] // 千 百 十
+    let rem = n
+    let need_zero = leading_zero_needed
+    let started = false
+    for k in 0..4 {
+        let div = divs[k]
+        let unit = units[k]
+        let d = (rem / div).to_u8()
+        rem = rem % div
+        if d == 0 {
+            if started {
+                need_zero = true
+            }
+            continue
+        }
+        if need_zero {
+            let _ = b.push_scalar(0x96F6) // 零
+            need_zero = false
+        }
+        if !(div == 10 && d == 1 && !started && !leading_zero_needed) {
+            let _ = b.push_scalar(digit_scalar(d))
+        }
+        if unit != 0 {
+            let _ = b.push_scalar(unit)
+        }
+        started = true
+    }
+    b.finish()
+}
+
+/// Convert a non-negative integer into spoken Hong Kong Cantonese numerals.
+pub fn int_to_yue(n: u64, use_loeng_for_two: bool) -> str {
+    if n == 0 {
+        return "零"
+    }
+    if n == 2 && use_loeng_for_two {
+        return "兩"
+    }
+    if n >= 1_000_000_000_000 {
+        let dec = ""
+        std.text.push_u64(mut dec, n)
+        return digits_to_yue(dec)
+    }
+    let yi = n / 100_000_000
+    let wan = (n % 100_000_000) / 10_000
+    let rem = n % 10_000
+    let b = std.text.Builder.new()
+    if yi > 0 {
+        b.push_str(under_10000_to_yue(yi, false))
+        b.push_str("億")
+    }
+    if wan > 0 {
+        b.push_str(under_10000_to_yue(wan, yi > 0 && wan < 1000))
+        b.push_str("萬")
+    }
+    if rem > 0 {
+        let need_zero = (yi > 0 || wan > 0) && rem < 1000
+        b.push_str(under_10000_to_yue(rem, need_zero))
+    }
+    b.finish()
+}
+
+priv fn parse_u64_digits(s: str) -> u64 {
+    std.text.parse_u64(s) ?? 0
+}
+
+priv fn decimal_to_yue(int_part: str, frac_part: Option<str>, use_loeng_for_two: bool) -> str {
+    let clean_int = ""
+    for i in 0..int_part.len() {
+        let b = int_part.byte(i)
+        if b >= '0' && b <= '9' {
+            clean_int.push_byte(b)
+        }
+    }
+    let n = parse_u64_digits(clean_int)
+    let out = std.text.Builder.new()
+    if clean_int.len() > 1 && clean_int.byte(0) == '0' {
+        out.push_str(digits_to_yue(clean_int))
+    } else {
+        out.push_str(int_to_yue(n, use_loeng_for_two && frac_part.is_none()))
+    }
+    if frac_part is .Some(frac) {
+        if !frac.is_empty() {
+            out.push_str("點")
+            out.push_str(digits_to_yue(frac))
+        }
+    }
+    out.finish()
+}
+
+priv fn trim_trailing_zeros(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '0' {
+        end -= 1
+    }
+    let v: view str = s[0..end]
+    v.to_owned()
+}
+
+priv fn format_currency_amount(prefix: str, int_str: str, frac_str: Option<str>) -> str {
+    let dollars = parse_u64_digits(int_str)
+    let out = std.text.Builder.new()
+    out.push_str(prefix)
+    if frac_str is .Some(frac) {
+        let f = trim_trailing_zeros(frac)
+        if f.is_empty() {
+            out.push_str(int_to_yue(dollars, true))
+            out.push_str("蚊")
+        } else if dollars == 0 && f.len() == 1 {
+            let hou = f.byte(0) - '0'
+            let _ = out.push_scalar(if hou == 2 { 0x5169 } else { digit_scalar(hou) })
+            out.push_str("毫")
+        } else if dollars == 0 && frac.len() == 2 && frac.byte(0) == '0' {
+            let sin = frac.byte(1) - '0'
+            let _ = out.push_scalar(if sin == 2 { 0x5169 } else { digit_scalar(sin) })
+            out.push_str("仙")
+        } else if f == "5" {
+            out.push_str(int_to_yue(dollars, true))
+            out.push_str("蚊半")
+        } else if f.len() == 1 {
+            let hou = f.byte(0) - '0'
+            out.push_str(int_to_yue(dollars, true))
+            out.push_str("蚊")
+            let _ = out.push_scalar(if hou == 2 { 0x5169 } else { digit_scalar(hou) })
+            out.push_str("毫")
+        } else {
+            out.push_str(decimal_to_yue(int_str, .Some(frac.clone()), false))
+            out.push_str("蚊")
+        }
+    } else {
+        out.push_str(int_to_yue(dollars, true))
+        out.push_str("蚊")
+    }
+    out.finish()
+}
+
+/// Focused NFKC-compatible mapping for fullwidth ASCII & HK compatibility characters, preserving `…`.
+priv fn push_compat_scalar(mut out: Vec<u32>, ch: u32) {
+    if ch == 0x3000 {
+        out.push(0x20) // ideographic space -> ASCII space
+    } else if ch >= 0xFF01 && ch <= 0xFF5E {
+        // Fullwidth ASCII (excluding characters handled specially below if needed)
+        // Note: `，` `？` `！` `；` `：` `．` `％` are mapped cleanly in pass 2.
+        match ch {
+            0xFF0C | 0xFF1F | 0xFF01 | 0xFF1B | 0xFF1A | 0xFF0E | 0xFF05 => out.push(ch),
+            _ => out.push(ch - 0xFEE0),
+        }
+    } else if ch == 0x2103 {
+        // ℃ -> °C
+        out.push(0x00B0)
+        out.push(0x43)
+    } else if ch == 0x2109 {
+        // ℉ -> °F
+        out.push(0x00B0)
+        out.push(0x46)
+    } else if ch == 0x2018 || ch == 0x2019 || ch == 0x02BC {
+        out.push(0x27) // curly/modifier apostrophe -> ASCII '
+    } else if ch == 0xFFE5 {
+        out.push(0x00A5) // ￥ -> ¥
+    } else {
+        out.push(ch)
+    }
+}
+
+/// Protect `…` (`U+2026`), `⋯` (`U+22EF`), and `...` BEFORE compatibility mapping, then normalize HK punctuation.
+pub fn normalize_unicode_and_punct(input: str) -> str {
+    let chars = str_to_scalars(input)
+    let n = chars.len()
+
+    // 1. Protect ellipsis variants and apply compatibility folding into scalar vector.
+    let folded: Vec<u32> = Vec.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        let ch = chars[i]
+        if ch == 0x2026 || ch == 0x22EF {
+            while i < n && (chars[i] == 0x2026 || chars[i] == 0x22EF) {
+                i += 1
+            }
+            folded.push(ELLIPSIS_SENTINEL)
+        } else if ch == 0x2E && i + 2 < n && chars[i + 1] == 0x2E && chars[i + 2] == 0x2E {
+            while i < n && chars[i] == 0x2E {
+                i += 1
+            }
+            folded.push(ELLIPSIS_SENTINEL)
+        } else {
+            push_compat_scalar(mut folded, ch)
+            i += 1
+        }
+    }
+
+    // 2. Restore `…` and normalize HK punctuation cleanly.
+    let m = folded.len()
+    let out = std.text.Builder.new()
+    let j: u64 = 0
+    while j < m {
+        let ch = folded[j]
+        if ch == ELLIPSIS_SENTINEL {
+            let _ = out.push_scalar(0x2026) // …
+            j += 1
+        } else if ch == 0x2014 || ch == 0x2013 || ch == 0x2500
+            || (ch == 0x2D && j + 1 < m && folded[j + 1] == 0x2D)
+        {
+            while j < m && (folded[j] == 0x2014 || folded[j] == 0x2013 || folded[j] == 0x2500 || folded[j] == 0x2D) {
+                j += 1
+            }
+            let _ = out.push_scalar(0x2014) // —
+        } else {
+            match ch {
+                0x3002 | 0xFF0E => out.push_byte('.'),
+                0xFF0C | 0x3001 | 0xFF1B | 0x3B => out.push_byte(','),
+                0xFF1A => {
+                    let prev_d = j > 0 && is_ascii_digit_cp(folded[j - 1])
+                    let next_d = j + 1 < m && is_ascii_digit_cp(folded[j + 1])
+                    if prev_d && next_d {
+                        out.push_byte(':')
+                    } else {
+                        out.push_byte(',')
+                    }
+                },
+                0xFF1F => out.push_byte('?'),
+                0xFF01 => out.push_byte('!'),
+                0xFF05 => out.push_byte('%'),
+                0x0D | 0x0A | 0x09 => out.push_byte(' '),
+                _ => { let _ = out.push_scalar(ch) },
+            }
+            j += 1
+        }
+    }
+    out.finish()
+}
+
+priv struct ParsedNumber {
+    int_part: str
+    frac_part: Option<str>
+    end_idx: u64
+}
+
+priv fn parse_number_token(chars: Vec<u32>, start: u64) -> Option<ParsedNumber> {
+    let n = chars.len()
+    if start >= n || !is_ascii_digit_cp(chars[start]) {
+        return .None
+    }
+    let i = start
+    let int_part = ""
+    while i < n {
+        if is_ascii_digit_cp(chars[i]) {
+            std.text.push_scalar(mut int_part, chars[i])
+            i += 1
+        } else if chars[i] == 0x2C
+            && i + 3 < n
+            && is_ascii_digit_cp(chars[i + 1])
+            && is_ascii_digit_cp(chars[i + 2])
+            && is_ascii_digit_cp(chars[i + 3])
+        {
+            i += 1
+        } else {
+            break
+        }
+    }
+    let frac_part: Option<str> = .None
+    if i + 1 < n && chars[i] == 0x2E && is_ascii_digit_cp(chars[i + 1]) {
+        i += 1
+        let frac = ""
+        while i < n && is_ascii_digit_cp(chars[i]) {
+            std.text.push_scalar(mut frac, chars[i])
+            i += 1
+        }
+        frac_part = .Some(frac)
+    }
+    .Some(ParsedNumber { int_part, frac_part, end_idx: i })
+}
+
+priv fn match_ascii_prefix(chars: Vec<u32>, start: u64, pat: str, case_sensitive: bool) -> bool {
+    let p_scalars = str_to_scalars(pat)
+    if start + p_scalars.len() > chars.len() {
+        return false
+    }
+    for k in 0..p_scalars.len() {
+        let ch = chars[start + k]
+        let pc = p_scalars[k]
+        if case_sensitive {
+            if ch != pc { return false }
+        } else if to_ascii_lower_cp(ch) != to_ascii_lower_cp(pc) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_word_boundary_after(chars: Vec<u32>, idx: u64) -> bool {
+    idx >= chars.len() || !is_ascii_alnum_cp(chars[idx])
+}
+
+/// Full Hong Kong Cantonese + English text normalization pass.
+pub fn normalize_text(input: str) -> str {
+    let pre = normalize_unicode_and_punct(input)
+    let chars = str_to_scalars(pre)
+    let n = chars.len()
+    let out = std.text.Builder.with_capacity(pre.len() + 32)
+    let i: u64 = 0
+
+    while i < n {
+        // 1. Currency prefixes: HK$, US$, HKD, USD, RMB, CNY, ¥, $
+        let cur_prefix = ""
+        let cur_start: u64 = 0
+        let has_cur = false
+        if match_ascii_prefix(chars, i, "HK$$", false) {
+            cur_prefix = "港幣"
+            cur_start = i + 3
+            has_cur = true
+        } else if match_ascii_prefix(chars, i, "US$$", false) {
+            cur_prefix = "美金"
+            cur_start = i + 3
+            has_cur = true
+        } else if match_ascii_prefix(chars, i, "HKD", false) && is_word_boundary_after(chars, i + 3) {
+            cur_prefix = "港幣"
+            cur_start = i + 3
+            has_cur = true
+        } else if match_ascii_prefix(chars, i, "USD", false) && is_word_boundary_after(chars, i + 3) {
+            cur_prefix = "美金"
+            cur_start = i + 3
+            has_cur = true
+        } else if (match_ascii_prefix(chars, i, "RMB", false) || match_ascii_prefix(chars, i, "CNY", false))
+            && is_word_boundary_after(chars, i + 3)
+        {
+            cur_prefix = "人民幣"
+            cur_start = i + 3
+            has_cur = true
+        } else if chars[i] == 0x00A5 {
+            cur_prefix = "人民幣"
+            cur_start = i + 1
+            has_cur = true
+        } else if chars[i] == 0x24 {
+            cur_prefix = ""
+            cur_start = i + 1
+            has_cur = true
+        }
+
+        if has_cur {
+            let num_start = cur_start
+            while num_start < n && chars[num_start] == 0x20 {
+                num_start += 1
+            }
+            if parse_number_token(chars, num_start) is .Some(num) {
+                out.push_str(format_currency_amount(cur_prefix, num.int_part, num.frac_part))
+                i = num.end_idx
+                continue
+            }
+        }
+
+        // 2. ISO date YYYY-MM-DD or YYYY/MM/DD
+        if i + 7 < n
+            && is_ascii_digit_cp(chars[i])
+            && is_ascii_digit_cp(chars[i + 1])
+            && is_ascii_digit_cp(chars[i + 2])
+            && is_ascii_digit_cp(chars[i + 3])
+            && (chars[i + 4] == 0x2D || chars[i + 4] == 0x2F)
+        {
+            let sep = chars[i + 4]
+            let k = i + 5
+            let m_str = ""
+            while k < n && is_ascii_digit_cp(chars[k]) && m_str.len() < 2 {
+                std.text.push_scalar(mut m_str, chars[k])
+                k += 1
+            }
+            if !m_str.is_empty() && k < n && chars[k] == sep {
+                k += 1
+                let d_str = ""
+                while k < n && is_ascii_digit_cp(chars[k]) && d_str.len() < 2 {
+                    std.text.push_scalar(mut d_str, chars[k])
+                    k += 1
+                }
+                if !d_str.is_empty() && (k == n || !is_ascii_digit_cp(chars[k])) {
+                    let y_str = scalars_to_str(chars, i, i + 4)
+                    let y = parse_u64_digits(y_str)
+                    let m = parse_u64_digits(m_str)
+                    let d = parse_u64_digits(d_str)
+                    if y >= 1900 && y <= 2199 && m >= 1 && m <= 12 && d >= 1 && d <= 31 {
+                        out.push_str(digits_to_yue(y_str))
+                        out.push_str("年")
+                        out.push_str(int_to_yue(m, false))
+                        out.push_str("月")
+                        out.push_str(int_to_yue(d, false))
+                        out.push_str("日")
+                        i = k
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 2b. HK/British date DD/MM/YYYY (or D/M/YYYY, DD-MM-YYYY) before 24/7 & fractions
+        if i + 7 < n
+            && is_ascii_digit_cp(chars[i])
+            && (i == 0 || (!is_ascii_digit_cp(chars[i - 1]) && chars[i - 1] != 0x2F))
+        {
+            let k = i
+            let d_str = ""
+            while k < n && is_ascii_digit_cp(chars[k]) && d_str.len() < 2 {
+                std.text.push_scalar(mut d_str, chars[k])
+                k += 1
+            }
+            if !d_str.is_empty() && k < n && (chars[k] == 0x2F || chars[k] == 0x2D) {
+                let sep = chars[k]
+                k += 1
+                let m_str = ""
+                while k < n && is_ascii_digit_cp(chars[k]) && m_str.len() < 2 {
+                    std.text.push_scalar(mut m_str, chars[k])
+                    k += 1
+                }
+                if !m_str.is_empty()
+                    && k + 4 < n
+                    && chars[k] == sep
+                    && is_ascii_digit_cp(chars[k + 1])
+                    && is_ascii_digit_cp(chars[k + 2])
+                    && is_ascii_digit_cp(chars[k + 3])
+                    && is_ascii_digit_cp(chars[k + 4])
+                    && (k + 5 == n || (!is_ascii_digit_cp(chars[k + 5]) && chars[k + 5] != sep))
+                {
+                    let y_str = scalars_to_str(chars, k + 1, k + 5)
+                    let d = parse_u64_digits(d_str)
+                    let m = parse_u64_digits(m_str)
+                    let y = parse_u64_digits(y_str)
+                    if y >= 1900 && y <= 2199 && m >= 1 && m <= 12 && d >= 1 && d <= 31 {
+                        out.push_str(digits_to_yue(y_str))
+                        out.push_str("年")
+                        out.push_str(int_to_yue(m, false))
+                        out.push_str("月")
+                        out.push_str(int_to_yue(d, false))
+                        out.push_str("日")
+                        i = k + 5
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 3. HK 8-digit phone number with hyphen: XXXX-XXXX
+        if i + 8 < n
+            && is_ascii_digit_cp(chars[i])
+            && is_ascii_digit_cp(chars[i + 1])
+            && is_ascii_digit_cp(chars[i + 2])
+            && is_ascii_digit_cp(chars[i + 3])
+            && chars[i + 4] == 0x2D
+            && is_ascii_digit_cp(chars[i + 5])
+            && is_ascii_digit_cp(chars[i + 6])
+            && is_ascii_digit_cp(chars[i + 7])
+            && is_ascii_digit_cp(chars[i + 8])
+            && (i == 0 || !is_ascii_digit_cp(chars[i - 1]))
+            && (i + 9 == n || !is_ascii_digit_cp(chars[i + 9]))
+        {
+            out.push_str(digits_to_yue(scalars_to_str(chars, i, i + 4)))
+            out.push_byte(' ')
+            out.push_str(digits_to_yue(scalars_to_str(chars, i + 5, i + 9)))
+            i += 9
+            continue
+        }
+
+        // 4. Numeric range `-` / `~` between digits, and negative sign `-` before number
+        let prev_is_digit = i > 0 && is_ascii_digit_cp(chars[i - 1])
+        let next_is_digit = i + 1 < n && is_ascii_digit_cp(chars[i + 1])
+        if (chars[i] == 0x2D || chars[i] == 0x7E) && prev_is_digit && next_is_digit {
+            out.push_str("至")
+            i += 1
+            continue
+        }
+        let prev_is_alnum = i > 0 && is_ascii_alnum_cp(chars[i - 1])
+        if chars[i] == 0x2D && !prev_is_alnum && next_is_digit {
+            out.push_str("負")
+            i += 1
+            continue
+        }
+
+        // 5. Numbers (times, am/pm, percentages, temps, fractions, units, years, phones, cardinals)
+        if is_ascii_digit_cp(chars[i]) {
+            // 5.0 HH:MM time (with optional am/pm)
+            let t_end = i
+            let h_str = ""
+            while t_end < n && is_ascii_digit_cp(chars[t_end]) && h_str.len() < 2 {
+                std.text.push_scalar(mut h_str, chars[t_end])
+                t_end += 1
+            }
+            if !h_str.is_empty()
+                && t_end + 2 < n
+                && chars[t_end] == 0x3A
+                && is_ascii_digit_cp(chars[t_end + 1])
+                && is_ascii_digit_cp(chars[t_end + 2])
+                && (t_end + 3 == n || !is_ascii_digit_cp(chars[t_end + 3]))
+            {
+                let h = parse_u64_digits(h_str)
+                let m = parse_u64_digits(scalars_to_str(chars, t_end + 1, t_end + 3))
+                if h <= 23 && m <= 59 {
+                    let after = t_end + 3
+                    let ampm_prefix = ""
+                    let probe = after
+                    while probe < n && chars[probe] == 0x20 {
+                        probe += 1
+                    }
+                    if match_ascii_prefix(chars, probe, "am", false) && is_word_boundary_after(chars, probe + 2) {
+                        ampm_prefix = "上午"
+                        after = probe + 2
+                    } else if match_ascii_prefix(chars, probe, "pm", false) && is_word_boundary_after(chars, probe + 2) {
+                        ampm_prefix = "下午"
+                        after = probe + 2
+                    }
+                    out.push_str(ampm_prefix)
+                    out.push_str(int_to_yue(h, true))
+                    out.push_str("點")
+                    if m == 30 {
+                        out.push_str("半")
+                    } else if m > 0 {
+                        if m < 10 {
+                            out.push_str("零")
+                        }
+                        out.push_str(int_to_yue(m, false))
+                        out.push_str("分")
+                    }
+                    i = after
+                    continue
+                }
+            }
+
+            // 5.0b Multi-part dotted version numbers (e.g. `1.2.3` -> `一點二點三`, `v1.2.3` -> `v 一點二點三`)
+            let v_probe = i
+            let v_parts: Vec<str> = []
+            let p0_start = v_probe
+            while v_probe < n && is_ascii_digit_cp(chars[v_probe]) {
+                v_probe += 1
+            }
+            if v_probe > p0_start {
+                v_parts.push(scalars_to_str(chars, p0_start, v_probe))
+                while v_probe + 1 < n && chars[v_probe] == 0x2E && is_ascii_digit_cp(chars[v_probe + 1]) {
+                    v_probe += 1
+                    let ps = v_probe
+                    while v_probe < n && is_ascii_digit_cp(chars[v_probe]) {
+                        v_probe += 1
+                    }
+                    v_parts.push(scalars_to_str(chars, ps, v_probe))
+                }
+            }
+            if v_parts.len() >= 3 {
+                for p_idx in 0..v_parts.len() {
+                    if p_idx > 0 {
+                        out.push_str("點")
+                    }
+                    let part = v_parts[p_idx]
+                    if p_idx == 0 && !(part.len() > 1 && part.byte(0) == '0') {
+                        out.push_str(int_to_yue(parse_u64_digits(part), false))
+                    } else {
+                        out.push_str(digits_to_yue(part))
+                    }
+                }
+                if v_probe < n && is_ascii_alpha_cp(chars[v_probe]) {
+                    out.push_byte(' ')
+                }
+                i = v_probe
+                continue
+            }
+
+            if parse_number_token(chars, i) is .Some(num) {
+                let int_s = num.int_part
+                let frac_s = num.frac_part
+                let end_i = num.end_idx
+
+                // 5a0. Hour + am/pm
+                if frac_s.is_none() && int_s.len() <= 2 {
+                    let h_val = parse_u64_digits(int_s)
+                    if h_val >= 1 && h_val <= 12 {
+                        if match_ascii_prefix(chars, end_i, "am", false) && is_word_boundary_after(chars, end_i + 2) {
+                            out.push_str("上午")
+                            out.push_str(int_to_yue(h_val, true))
+                            out.push_str("點")
+                            i = end_i + 2
+                            continue
+                        }
+                        if match_ascii_prefix(chars, end_i, "pm", false) && is_word_boundary_after(chars, end_i + 2) {
+                            out.push_str("下午")
+                            out.push_str(int_to_yue(h_val, true))
+                            out.push_str("點")
+                            i = end_i + 2
+                            continue
+                        }
+                    }
+                }
+
+                // 5a. Percentage
+                if end_i < n && chars[end_i] == 0x25 {
+                    out.push_str("百分之")
+                    out.push_str(decimal_to_yue(int_s, frac_s, false))
+                    i = end_i + 1
+                    continue
+                }
+
+                // 5b. Temperature °C
+                if match_ascii_prefix(chars, end_i, "°C", false) {
+                    out.push_str(decimal_to_yue(int_s, frac_s, false))
+                    out.push_str("度")
+                    i = end_i + 2
+                    continue
+                }
+
+                // 5c. Proper fraction a/b and idiomatic `24/7` -> `二十四七`
+                if frac_s.is_none()
+                    && end_i + 1 < n
+                    && chars[end_i] == 0x2F
+                    && is_ascii_digit_cp(chars[end_i + 1])
+                {
+                    if parse_number_token(chars, end_i + 1) is .Some(den) {
+                        if den.frac_part.is_none() && (den.end_idx == n || chars[den.end_idx] != 0x2F) {
+                            if int_s == "24"
+                                && den.int_part == "7"
+                                && is_word_boundary_after(chars, den.end_idx)
+                            {
+                                out.push_str("二十四七")
+                                i = den.end_idx
+                                continue
+                            }
+                            let num_v = parse_u64_digits(int_s)
+                            let den_v = parse_u64_digits(den.int_part)
+                            if num_v > 0 && num_v < den_v && den_v <= 100 {
+                                out.push_str(int_to_yue(den_v, false))
+                                out.push_str("分之")
+                                out.push_str(int_to_yue(num_v, false))
+                                i = den.end_idx
+                                continue
+                            }
+                        }
+                    }
+                }
+
+                // 5d. Case-sensitive telecom/video/storage codes
+                let telecom_units: [str; 7] = ["G", "D", "K", "TB", "GB", "MB", "KB"]
+                let handled = for u_idx in 0..7 {
+                    let upat = telecom_units[u_idx]
+                    if match_ascii_prefix(chars, end_i, upat, true)
+                        && is_word_boundary_after(chars, end_i + upat.len())
+                    {
+                        if upat.len() == 1 && int_s.len() > 2 {
+                            continue
+                        }
+                        out.push_str(decimal_to_yue(int_s, frac_s, false))
+                        out.push_byte(' ')
+                        out.push_str(upat)
+                        let after_u = end_i + upat.len()
+                        if after_u < n && chars[after_u] != 0x20 {
+                            out.push_byte(' ')
+                        }
+                        i = after_u
+                        break true
+                    }
+                } else { false }
+                if handled {
+                    continue
+                }
+
+                // 5e. Metric units
+                let m_pats: [str; 11] = ["kHz", "MHz", "Hz", "kg", "km", "cm", "mm", "ml", "mL", "g", "m"]
+                let m_yue: [str; 11] = ["千赫", "兆赫", "赫茲", "公斤", "公里", "厘米", "毫米", "毫升", "毫升", "克", "米"]
+                let m_cs: [bool; 11] = [false, false, false, false, false, false, false, false, true, true, true]
+                let handled_metric = for m_idx in 0..11 {
+                    let upat = m_pats[m_idx]
+                    if match_ascii_prefix(chars, end_i, upat, m_cs[m_idx])
+                        && is_word_boundary_after(chars, end_i + upat.len())
+                    {
+                        out.push_str(decimal_to_yue(int_s, frac_s, true))
+                        out.push_str(m_yue[m_idx])
+                        i = end_i + upat.len()
+                        break true
+                    }
+                } else { false }
+                if handled_metric {
+                    continue
+                }
+
+                // 5f. 4-digit year before `年`
+                if frac_s.is_none() && int_s.len() == 4 && end_i < n && chars[end_i] == 0x5E74 {
+                    out.push_str(digits_to_yue(int_s))
+                    i = end_i
+                    continue
+                }
+
+                // 5g. Long numeric codes (7..=11 digits) or bus/route >= 100 before `號`/`号`
+                if frac_s.is_none()
+                    && ((int_s.len() >= 7 && int_s.len() <= 11)
+                        || (int_s.len() >= 3 && end_i < n && (chars[end_i] == 0x865F || chars[end_i] == 0x53F7)))
+                {
+                    out.push_str(digits_to_yue(int_s))
+                    i = end_i
+                    continue
+                }
+
+                // 5h. Default cardinal / decimal with HK `兩` before classifiers
+                let use_loeng = frac_s.is_none() && next_starts_with_classifier(chars, end_i)
+                out.push_str(decimal_to_yue(int_s, frac_s, use_loeng))
+                i = end_i
+                continue
+            }
+        }
+
+        // 5i. Alphanumeric product/model codes `[A-Za-z]+\d+` (e.g. A100 -> A 一零零, G4 -> G 四, MP3 -> MP 三)
+        if is_ascii_alpha_cp(chars[i]) && (i == 0 || !is_ascii_alpha_cp(chars[i - 1])) {
+            let a_end = i
+            while a_end < n && is_ascii_alpha_cp(chars[a_end]) {
+                a_end += 1
+            }
+            if a_end < n && is_ascii_digit_cp(chars[a_end]) {
+                let d_end = a_end
+                while d_end < n && is_ascii_digit_cp(chars[d_end]) {
+                    d_end += 1
+                }
+                out.push_str(scalars_to_str(chars, i, a_end))
+                out.push_byte(' ')
+                if d_end + 1 < n && chars[d_end] == 0x2E && is_ascii_digit_cp(chars[d_end + 1]) {
+                    // Decimal version like `Qwen2.5`: emit letters + space and let Step 5 normalize `2.5`
+                    i = a_end
+                    continue
+                }
+                out.push_str(digits_to_yue(scalars_to_str(chars, a_end, d_end)))
+                if d_end < n && is_ascii_alpha_cp(chars[d_end]) {
+                    out.push_byte(' ')
+                }
+                i = d_end
+                continue
+            }
+        }
+
+        // 6. URL / email separators and standalone colons
+        if chars[i] == 0x3A && i + 2 < n && chars[i + 1] == 0x2F && chars[i + 2] == 0x2F {
+            out.push_byte(' ')
+            i += 3
+            continue
+        }
+        if chars[i] == 0x40
+            && i > 0
+            && is_ascii_alnum_cp(chars[i - 1])
+            && i + 1 < n
+            && is_ascii_alnum_cp(chars[i + 1])
+        {
+            out.push_str(" at ")
+            i += 1
+            continue
+        }
+        if chars[i] == 0x2E
+            && i > 0
+            && is_ascii_alnum_cp(chars[i - 1])
+            && i + 1 < n
+            && is_ascii_alpha_cp(chars[i + 1])
+        {
+            out.push_str(" dot ")
+            i += 1
+            continue
+        }
+        if chars[i] == 0x2F
+            && i > 0
+            && is_ascii_alnum_cp(chars[i - 1])
+            && i + 1 < n
+            && is_ascii_alnum_cp(chars[i + 1])
+        {
+            out.push_str(" slash ")
+            i += 1
+            continue
+        }
+        if chars[i] == 0x3A {
+            out.push_byte(',')
+        } else {
+            let _ = out.push_scalar(chars[i])
+        }
+        i += 1
+    }
+
+    out.finish()
+}

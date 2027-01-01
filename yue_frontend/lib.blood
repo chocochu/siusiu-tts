@@ -1,0 +1,216 @@
+// Pure-Blood Hong Kong Cantonese + English code-switching frontend (`yue-l1-1`).
+namespace yue_frontend
+
+@derive(std.Json, Eq, Show)
+pub struct SpanInfo {
+    pub text: str
+    pub kind: str
+    pub readings: Vec<str>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct FrontendOutput {
+    pub text: str
+    pub normalized_text: str
+    pub symbols: Vec<str>
+    pub ids: Vec<u8>
+    pub tones: Vec<u8>
+    pub jyutping: Vec<str>
+    pub pica_tagged_plain: str
+    pub pica_tagged_sparse: str
+    pub pica_tagged_selective: str
+    pub pica_tagged_all_multi: str
+    pub spans: Vec<SpanInfo>
+}
+
+pub struct YueFrontend {
+    pub lexicon: YueLexicon
+    pub cmudict: CmuDict
+}
+
+pub fn YueFrontend.from_zlib(yue_zlib: [u8], cmu_zlib: [u8]) -> YueFrontend fails { LexiconError } {
+    let lexicon = YueLexicon.from_zlib(yue_zlib)?
+    let cmudict = CmuDict.from_zlib(cmu_zlib)?
+    YueFrontend { lexicon, cmudict }
+}
+
+priv fn is_cjk_ideograph(cp: u32) -> bool {
+    (cp >= 0x3400 && cp <= 0x4DBF)
+        || (cp >= 0x4E00 && cp <= 0x9FFF)
+        || (cp >= 0xF900 && cp <= 0xFAFF)
+        || (cp >= 0x20000 && cp <= 0x2A6DF)
+        || (cp >= 0x2A700 && cp <= 0x2B73F)
+        || (cp >= 0x2B740 && cp <= 0x2B81F)
+        || (cp >= 0x2B820 && cp <= 0x2CEAF)
+        || (cp >= 0x2CEB0 && cp <= 0x2EBEF)
+        || (cp >= 0x30000 && cp <= 0x3134F)
+}
+
+priv fn punct_symbol(cp: u32) -> Option<u8> {
+    match cp {
+        0x2C => .Some(SYM_COMMA),    // ,
+        0x2E => .Some(SYM_PERIOD),   // .
+        0x3F => .Some(SYM_QUESTION), // ?
+        0x21 => .Some(SYM_EXCLAM),   // !
+        0x2014 => .Some(SYM_DASH),   // —
+        0x2026 => .Some(SYM_ELLIPSIS), // …
+        _ => .None,
+    }
+}
+
+priv fn is_space_cp(cp: u32) -> bool {
+    cp == 0x20 || cp == 0x09 || cp == 0x0A || cp == 0x0D || cp == 0x00A0 || cp == 0x3000
+}
+
+pub fn YueFrontend.process(
+    fe: YueFrontend,
+    text: str,
+    policy: ClosurePolicy,
+) -> FrontendOutput fails { ValidationError } {
+    let tn_text = normalize_text(text)
+    let normalized_text = fe.lexicon.canonicalize_simplified(tn_text)
+
+    let ids: Vec<u8> = [SYM_BOS]
+    let tones: Vec<u8> = [0]
+    let jyutping: Vec<str> = []
+    let pieces: Vec<UtterancePiece> = []
+    let spans: Vec<SpanInfo> = []
+
+    let chars = str_to_scalars(normalized_text)
+    let n = chars.len()
+    let i: u64 = 0
+
+    let prev_was_en = false
+    while i < n {
+        let ch = chars[i]
+
+        // 1. Contiguous CJK ideograph run (including Unicode Plane 2)
+        if is_cjk_ideograph(ch) {
+            prev_was_en = false
+            let start = i
+            while i < n && is_cjk_ideograph(chars[i]) {
+                i += 1
+            }
+            let run = scalars_to_str(chars, start, i)
+            let cjk_spans = fe.lexicon.phonemize_cjk_run(run)
+            for span in move cjk_spans {
+                let readings: Vec<str> = Vec.with_capacity(span.syllables.len())
+                for s_idx in 0..span.syllables.len() {
+                    let syl = span.syllables[s_idx]
+                    syl.emit_tokens(policy, mut ids, mut tones)
+                    jyutping.push(syl.canonical_jyutping.clone())
+                    readings.push(syl.canonical_jyutping.clone())
+                }
+                spans.push(SpanInfo {
+                    text: span.surface.clone(),
+                    kind: "yue",
+                    readings: move readings,
+                })
+                pieces.push(.Cantonese(move span))
+            }
+            continue
+        }
+
+        // 2. Contiguous ASCII Latin / English word
+        if is_ascii_alpha_cp(ch) {
+            let start = i
+            while i < n
+                && (is_ascii_alnum_cp(chars[i])
+                    || ((chars[i] == 0x27 || chars[i] == 0x2D)
+                        && i + 1 < n
+                        && is_ascii_alpha_cp(chars[i + 1])))
+            {
+                i += 1
+            }
+            // Look ahead past whitespace to detect whether another English word immediately follows.
+            let look = i
+            while look < n && is_space_cp(chars[look]) {
+                look += 1
+            }
+            let next_is_en = look < n && is_ascii_alpha_cp(chars[look])
+
+            let tok = scalars_to_str(chars, start, i)
+            let is_initial_article_a = !prev_was_en && next_is_en && tok == "A"
+            let destress = (next_is_en && is_en_weak_function_word(tok))
+                || (prev_was_en && !next_is_en && is_en_weak_object_pronoun(tok))
+            prev_was_en = true
+
+            let phones = if is_initial_article_a {
+                fe.cmudict.phonemize_english_token("a")
+            } else {
+                fe.cmudict.phonemize_english_token(tok)
+            }
+            let readings: Vec<str> = Vec.with_capacity(phones.len())
+            for p_idx in 0..phones.len() {
+                let pair = phones[p_idx]
+                let pid = pair.0
+                let st: u8 = if destress { 0 } else { pair.1 }
+                ids.push(pid)
+                tones.push(st)
+                if symbol_str(pid) is .Some(sym) {
+                    if st > 0 {
+                        readings.push("$sym:$st")
+                    } else {
+                        readings.push(sym)
+                    }
+                }
+            }
+            spans.push(SpanInfo {
+                text: tok.clone(),
+                kind: "en",
+                readings: move readings,
+            })
+            pieces.push(.Literal(move tok))
+            continue
+        }
+
+        // 3. Punctuation (collapse duplicate punctuation; avoid leading punctuation right after <bos>)
+        if punct_symbol(ch) is .Some(pid) {
+            prev_was_en = false
+            if ids.len() > 1 && ids[ids.len() - 1] != pid {
+                ids.push(pid)
+                tones.push(0)
+            }
+            pieces.push(.Literal(std.text.from_scalar(ch)))
+            i += 1
+            continue
+        }
+
+        // 4. Whitespace or ignored decorative symbols
+        if is_space_cp(ch) {
+            pieces.push(.Literal(" "))
+        } else {
+            prev_was_en = false
+        }
+        i += 1
+    }
+
+    ids.push(SYM_EOS)
+    tones.push(0)
+
+    let pica_tagged_plain = render_pica_text(pieces, .Plain).trim()
+    let pica_tagged_sparse = render_pica_text(pieces, .Sparse).trim()
+    let pica_tagged_selective = render_pica_text(pieces, .Selective).trim()
+    let pica_tagged_all_multi = render_pica_text(pieces, .AllMultiReading).trim()
+
+    let symbols: Vec<str> = Vec.with_capacity(ids.len())
+    for k in 0..ids.len() {
+        symbols.push(SYMBOLS[ids[k].to_u64()].clone())
+    }
+
+    validate_sequence(ids.view_of(), tones.view_of(), policy, ValidationOptions {})?
+
+    FrontendOutput {
+        text: text.clone(),
+        normalized_text,
+        symbols,
+        ids,
+        tones,
+        jyutping,
+        pica_tagged_plain,
+        pica_tagged_sparse,
+        pica_tagged_selective,
+        pica_tagged_all_multi,
+        spans,
+    }
+}

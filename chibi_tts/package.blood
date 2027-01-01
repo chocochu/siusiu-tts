@@ -1,0 +1,15 @@
+Package {
+    name: "chibi_tts"
+    entry: "chibi_tts.verify.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi {
+        symbols: [
+            "chibi_tts_load"
+            "chibi_tts_free"
+            "chibi_tts_verify_json"
+            "chibi_tts_synthesize_json"
+            "chibi_tts_synthesize_pcm"
+        ]
+    }
+}

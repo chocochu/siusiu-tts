@@ -1,0 +1,724 @@
+// ChibiTTS layout-2 neural acoustic model + source-filter vocoder in pure Blood.
+namespace chibi_tts
+
+priv const DURATION_TAPS: u64 = 3
+priv const YUE_SYM_PAD: u64 = 0
+priv const YUE_SYM_BOS: u64 = 1
+priv const YUE_SYM_EOS: u64 = 2
+priv const YUE_SYM_UNK: u64 = 4
+priv const YUE_SYM_BREAK_1: u64 = 5
+priv const YUE_SYM_BREAK_2: u64 = 6
+priv const YUE_FINAL_START: u64 = 32
+priv const YUE_FINAL_END: u64 = 93
+priv const YUE_SYM_P_CL: u64 = 94
+priv const YUE_SYM_T_CL: u64 = 95
+priv const YUE_SYM_K_CL: u64 = 96
+priv const YUE_EN_VOWEL_START: u64 = 97
+priv const YUE_EN_VOWEL_END: u64 = 111
+
+priv fn yue_checked_closure_for_final(id: u64) -> Option<u64> {
+    if id < YUE_FINAL_START || id > YUE_FINAL_END {
+        return .None
+    }
+    let sym = SYMBOLS[id]
+    if sym.is_empty() {
+        return .None
+    }
+    match sym.byte(sym.len() - 1) {
+        'p' => .Some(YUE_SYM_P_CL),
+        't' => .Some(YUE_SYM_T_CL),
+        'k' => .Some(YUE_SYM_K_CL),
+        _ => .None,
+    }
+}
+
+priv fn validate_yue_sequence(
+    closure_policy: Option<str>,
+    ids: [u64],
+    stress: [u64],
+    phones: [bool],
+) fails { GgufError } {
+    let pol = match closure_policy {
+        .Some(p) => p,
+        .None => fail GgufError { message: "yue-l1-1 model is missing closure_policy" },
+    }
+    let is_split = if pol == POLICY_SPLIT_CLOSURES {
+        true
+    } else if pol == POLICY_ATOMIC_UNCLAMPED {
+        false
+    } else {
+        fail GgufError { message: "unsupported closure_policy \"$pol\"" }
+    }
+
+    let n = ids.len()
+    if n < 3 || ids[0] != YUE_SYM_BOS || ids[n - 1] != YUE_SYM_EOS {
+        fail GgufError { message: "yue-l1-1 sequence must run from <bos> to <eos> with phonemes between" }
+    }
+
+    let last_idx = n - 1
+    let has_known_phone = false
+
+    for i in 0..n {
+        let id = ids[i]
+        let t = stress[i]
+
+        if id == YUE_SYM_PAD {
+            fail GgufError { message: "<pad> is forbidden in yue-l1-1 sequence at index $i" }
+        }
+        if (id == YUE_SYM_BOS && i != 0) || (id == YUE_SYM_EOS && i != last_idx) {
+            fail GgufError { message: "edge symbol ${SYMBOLS[id]} is forbidden inside utterance at index $i" }
+        }
+        if id == YUE_SYM_BREAK_1 || id == YUE_SYM_BREAK_2 {
+            fail GgufError { message: "reserved v1-unused break symbol ${SYMBOLS[id]} at index $i" }
+        }
+        if phones[id] && id != YUE_SYM_UNK {
+            has_known_phone = true
+        }
+
+        if id >= YUE_FINAL_START && id <= YUE_FINAL_END {
+            if t < 1 || t > 6 {
+                fail GgufError { message: "Cantonese final ${SYMBOLS[id]} must have tone 1..6, got $t at index $i" }
+            }
+            if is_split {
+                if yue_checked_closure_for_final(id) is .Some(expected_cl) {
+                    if i + 1 >= n || ids[i + 1] != expected_cl {
+                        fail GgufError {
+                            message: "split_closures requires ${SYMBOLS[expected_cl]} after checked final ${SYMBOLS[id]} at index $i"
+                        }
+                    }
+                }
+            }
+        } else if id >= YUE_SYM_P_CL && id <= YUE_SYM_K_CL {
+            if !is_split {
+                fail GgufError {
+                    message: "closure token ${SYMBOLS[id]} (id $id) is forbidden under closure_policy \"atomic_unclamped\" at index $i"
+                }
+            }
+            if t != 0 {
+                fail GgufError { message: "closure token ${SYMBOLS[id]} must have stress 0, got $t at index $i" }
+            }
+            if i == 0 || yue_checked_closure_for_final(ids[i - 1]) != .Some(id) {
+                fail GgufError {
+                    message: "orphan or mismatched closure ${SYMBOLS[id]} at index $i"
+                }
+            }
+        } else if id >= YUE_EN_VOWEL_START && id <= YUE_EN_VOWEL_END {
+            if t != 0 && t != 7 && t != 8 {
+                fail GgufError {
+                    message: "English vowel ${SYMBOLS[id]} must have stress 0, 7, or 8, got $t at index $i"
+                }
+            }
+        } else if t != 0 {
+            fail GgufError {
+                message: "non-vowel/non-final ${SYMBOLS[id]} must have tone/stress 0, got $t at index $i"
+            }
+        }
+    }
+
+    if !has_known_phone {
+        fail GgufError { message: "yue-l1-1 sequence has no known pronounceable phonemes" }
+    }
+}
+
+priv struct Linear {
+    w: Weights
+    b: Vec<f32>
+    inputs: u64
+    outputs: u64
+}
+
+priv fn Linear.apply(lin: Linear, x: [f32], rows: u64) -> Vec<f32> {
+    linear_rows(x, lin.w, lin.b.view_of(), rows, lin.inputs, lin.outputs)
+}
+
+priv struct Norm {
+    w: Vec<f32>
+    b: Vec<f32>
+}
+
+priv struct Block {
+    norm1: Norm
+    qkv: Linear
+    out: Linear
+    norm2: Norm
+    dw_w: Vec<f32> // [taps, channels]
+    dw_b: Vec<f32>
+    expand: Linear
+    project: Linear
+}
+
+priv struct Stack {
+    blocks: Vec<Block>
+    norm: Norm
+}
+
+priv struct Conv {
+    w: Weights
+    b: Vec<f32>
+    inputs: u64
+    outputs: u64
+}
+
+pub struct Model {
+    pub config: Config
+    tokens: Weights
+    stress: Weights
+    voices: Weights
+    frame_voices: Weights
+    encoder: Stack
+    dur_conv1: Conv
+    dur_norm1: Norm
+    dur_conv2: Conv
+    dur_norm2: Norm
+    dur_out: Linear
+    frame_position: Linear
+    prosody_stack: Stack
+    prosody_head: Linear
+    prosody_projection: Linear
+    acoustic_stack: Stack
+    harmonic: Linear
+    noise_head: Linear
+    synth_fft: Fft
+    noise_fft: Fft
+}
+
+@derive(Copy)
+pub struct SynthOptions {
+    pub voice: u64 = 0
+    pub speed: f32 = 1.0
+    pub pitch_shift: f32 = 0.0
+    pub pitch_range: f32 = 1.0
+    pub seed: u32 = 0
+}
+
+pub struct SynthOutput {
+    pub audio: Vec<f32>
+    pub durations: Vec<u64>
+    pub f0: Vec<f32>
+}
+
+pub struct Stages {
+    pub hidden: Vec<f32>
+    pub predicted: Vec<f32>
+    pub prosody: Vec<f32>
+    pub acoustic: Vec<f32>
+}
+
+priv fn take_stored(mut g: Gguf, name: str, want_shape: [u64]) -> Weights fails { GgufError } {
+    let Some(t) = g.tensors.remove(name) else {
+        fail GgufError { message: "the model has no $name" }
+    }
+    let ok = t.shape.len() == want_shape.len()
+    if ok {
+        for i in 0..want_shape.len() {
+            if t.shape[i] != want_shape[i] {
+                ok = false
+                break
+            }
+        }
+    }
+    if !ok {
+        fail GgufError { message: "$name is ${shape_text(t.shape.view_of())}, expected ${shape_text(want_shape)}" }
+    }
+    t.weights
+}
+
+priv fn take_f32(mut g: Gguf, name: str, want_shape: [u64]) -> Vec<f32> fails { GgufError } {
+    let w = take_stored(mut g, name, want_shape)?
+    match move w {
+        .F32(v) => v,
+        _ => fail GgufError { message: "$name is not stored as float32" },
+    }
+}
+
+priv fn take_linear(mut g: Gguf, name: str, inputs: u64, outputs: u64) -> Linear fails { GgufError } {
+    let w = take_stored(mut g, "$name.weight", [outputs, inputs])?
+    let b = take_f32(mut g, "$name.bias", [outputs])?
+    Linear { w, b, inputs, outputs }
+}
+
+priv fn take_norm(mut g: Gguf, name: str, width: u64) -> Norm fails { GgufError } {
+    let w = take_f32(mut g, "$name.weight", [width])?
+    let b = take_f32(mut g, "$name.bias", [width])?
+    Norm { w, b }
+}
+
+priv fn take_conv(mut g: Gguf, name: str, inputs: u64, outputs: u64) -> Conv fails { GgufError } {
+    let w = take_stored(mut g, "$name.weight", [outputs, DURATION_TAPS * inputs])?
+    let b = take_f32(mut g, "$name.bias", [outputs])?
+    Conv { w, b, inputs, outputs }
+}
+
+priv fn take_stack(mut g: Gguf, name: str, layers: u64, channels: u64, feedforward: u64, kernel: u64) -> Stack fails { GgufError } {
+    let blocks: Vec<Block> = Vec.with_capacity(layers)
+    for k in 0..layers {
+        let at = "$name.blocks.$k"
+        let norm1 = take_norm(mut g, "$at.norm1", channels)?
+        let qkv = take_linear(mut g, "$at.attention.qkv", channels, 3 * channels)?
+        let out = take_linear(mut g, "$at.attention.out", channels, channels)?
+        let norm2 = take_norm(mut g, "$at.norm2", channels)?
+        let dw_raw = take_f32(mut g, "$at.depthwise.weight", [channels, kernel])?
+        let dw_w = transposed(dw_raw.view_of(), channels, kernel)
+        let dw_b = take_f32(mut g, "$at.depthwise.bias", [channels])?
+        let expand = take_linear(mut g, "$at.expand", channels, feedforward)?
+        let project = take_linear(mut g, "$at.project", feedforward, channels)?
+        blocks.push(Block { norm1, qkv, out, norm2, dw_w, dw_b, expand, project })
+    }
+    let norm = take_norm(mut g, "$name.norm", channels)?
+    Stack { blocks, norm }
+}
+
+pub fn Model.from_gguf(move g: Gguf) -> Model fails { GgufError } {
+    g.require_layout(ARCH, LAYOUT_VERSION)?
+    let c = Config.read(g)?
+    g.require_tensors(expected_tensors(c.encoder_layers, c.prosody_layers, c.acoustic_layers))?
+    require_fixed_layout(g)?
+
+    let channels = c.channels
+    let predictor = c.predictor
+    let voices_n = c.voices.len()
+
+    let tokens = take_stored(mut g, "tokens.weight", [c.symbols.len(), channels])?
+    let stress = take_stored(mut g, "stress.weight", [c.pitch_values, channels])?
+    let voices = take_stored(mut g, "voices.weight", [voices_n, channels])?
+    let frame_voices = take_stored(mut g, "frame_voices.weight", [voices_n, channels])?
+
+    let encoder = take_stack(mut g, "encoder", c.encoder_layers, channels, c.feedforward, c.kernel)?
+    let dur_conv1 = take_conv(mut g, "duration.conv1", channels, predictor)?
+    let dur_norm1 = take_norm(mut g, "duration.norm1", predictor)?
+    let dur_conv2 = take_conv(mut g, "duration.conv2", predictor, predictor)?
+    let dur_norm2 = take_norm(mut g, "duration.norm2", predictor)?
+    let dur_out = take_linear(mut g, "duration.out", predictor, 2)?
+
+    let frame_position = take_linear(mut g, "frame_position", 3, channels)?
+    let prosody_stack = take_stack(mut g, "prosody_stack", c.prosody_layers, channels, c.feedforward, c.kernel)?
+    let prosody_head = take_linear(mut g, "prosody_head", channels, 3)?
+    let prosody_projection = take_linear(mut g, "prosody_projection", 3, channels)?
+    let acoustic_stack = take_stack(mut g, "acoustic_stack", c.acoustic_layers, channels, c.feedforward, c.kernel)?
+
+    let h_out = c.cep_causal + c.cep_anti + c.hop / c.synth_hop
+    let n_out = c.noise_cep + c.hop / c.noise_hop
+    let harmonic = take_linear(mut g, "vocoder.harmonic", channels, h_out)?
+    let noise_head = take_linear(mut g, "vocoder.noise", channels, n_out)?
+
+    let synth_fft = Fft.new(c.synth_fft)
+    let noise_fft = Fft.new(c.noise_fft)
+
+    Model {
+        config: c,
+        tokens,
+        stress,
+        voices,
+        frame_voices,
+        encoder,
+        dur_conv1,
+        dur_norm1,
+        dur_conv2,
+        dur_norm2,
+        dur_out,
+        frame_position,
+        prosody_stack,
+        prosody_head,
+        prosody_projection,
+        acoustic_stack,
+        harmonic,
+        noise_head,
+        synth_fft,
+        noise_fft,
+    }
+}
+
+pub fn Model.from_bytes(bytes: [u8]) -> Model fails { GgufError } {
+    let g = gguf_read(bytes)?
+    Model.from_gguf(move g)?
+}
+
+priv fn run_attention(
+    m: Model,
+    x: [f32],
+    rows: u64,
+    block: Block,
+    rot_cos: [f32],
+    rot_sin: [f32],
+) -> Vec<f32> {
+    let channels = m.config.channels
+    let heads = m.config.heads
+    let width = channels / heads
+    let half_w = width / 2
+    let qkv = block.qkv.apply(x, rows)
+    let scale = 1.0 / std.f32.sqrt(width.to_f32())
+
+    let mixed = Vec.filled<f32>(rows * channels, 0.0)
+    let q = Vec.filled<f32>(rows * width, 0.0)
+    let kt = Vec.filled<f32>(width * rows, 0.0)
+    let v = Vec.filled<f32>(rows * width, 0.0)
+    let scores = Vec.filled<f32>(rows * rows, 0.0)
+    let out = Vec.filled<f32>(rows * width, 0.0)
+
+    for h in 0..heads {
+        for t in 0..rows {
+            let base = t * 3 * channels + h * width
+            let rbase = t * half_w
+            for i in 0..half_w {
+                let c = rot_cos[rbase + i]
+                let s = rot_sin[rbase + i]
+                let qa = qkv[base + 2 * i]
+                let qb = qkv[base + 2 * i + 1]
+                let ka = qkv[base + channels + 2 * i]
+                let kb = qkv[base + channels + 2 * i + 1]
+                q[t * width + 2 * i] = qa * c - qb * s
+                q[t * width + 2 * i + 1] = qa * s + qb * c
+                kt[2 * i * rows + t] = ka * c - kb * s
+                kt[(2 * i + 1) * rows + t] = ka * s + kb * c
+            }
+            for i in 0..width {
+                v[t * width + i] = qkv[base + 2 * channels + i]
+            }
+        }
+        for idx in 0..(rows * rows) {
+            scores[idx] = 0.0
+        }
+        accumulate(q.view_of(), kt.view_of(), rows, width, rows, mut scores.view_of_mut())
+        for r in 0..rows {
+            softmax_row(mut scores.view_of_mut(), r * rows, rows, scale)
+        }
+        for idx in 0..(rows * width) {
+            out[idx] = 0.0
+        }
+        accumulate(scores.view_of(), v.view_of(), rows, rows, width, mut out.view_of_mut())
+        for t in 0..rows {
+            let mb = t * channels + h * width
+            let ob = t * width
+            for i in 0..width {
+                mixed[mb + i] = out[ob + i]
+            }
+        }
+    }
+    block.out.apply(mixed.view_of(), rows)
+}
+
+priv fn run_stack(m: Model, stack: Stack, move x: Vec<f32>, rows: u64) -> Vec<f32> {
+    let channels = m.config.channels
+    let width = channels / m.config.heads
+    let half_w = width / 2
+    let inv: Vec<f32> = Vec.with_capacity(half_w)
+    for i in 0..half_w {
+        inv.push(1.0 / std.f32.pow(10000.0, (2 * i).to_f32() / width.to_f32()))
+    }
+    let rot_cos: Vec<f32> = Vec.with_capacity(rows * half_w)
+    let rot_sin: Vec<f32> = Vec.with_capacity(rows * half_w)
+    for t in 0..rows {
+        let tf = t.to_f32()
+        for i in 0..half_w {
+            let angle = tf * inv[i]
+            rot_cos.push(std.f32.cos(angle))
+            rot_sin.push(std.f32.sin(angle))
+        }
+    }
+
+    let cur = x
+    for b_idx in 0..stack.blocks.len() {
+        let block = stack.blocks[b_idx]
+        let y1 = cur.clone()
+        layer_norm(mut y1.view_of_mut(), block.norm1.w.view_of(), block.norm1.b.view_of())
+        let attn = run_attention(m, y1.view_of(), rows, block, rot_cos.view_of(), rot_sin.view_of())
+        for i in 0..cur.len() {
+            cur[i] = cur[i] + attn[i]
+        }
+
+        let y2 = cur.clone()
+        layer_norm(mut y2.view_of_mut(), block.norm2.w.view_of(), block.norm2.b.view_of())
+        let near = depthwise(y2.view_of(), block.dw_w.view_of(), block.dw_b.view_of(), rows, channels, m.config.kernel)
+        let wide = block.expand.apply(near.view_of(), rows)
+        gelu(mut wide.view_of_mut())
+        let proj = block.project.apply(wide.view_of(), rows)
+        for i in 0..cur.len() {
+            cur[i] = cur[i] + proj[i]
+        }
+    }
+    layer_norm(mut cur.view_of_mut(), stack.norm.w.view_of(), stack.norm.b.view_of())
+    cur
+}
+
+priv fn predict_durations(m: Model, hidden: [f32], n: u64) -> Vec<f32> {
+    let k1 = kernels(m.dur_conv1.w, m.dur_conv1.outputs, DURATION_TAPS, m.dur_conv1.inputs)
+    let d1 = convolve(hidden, k1.view_of(), m.dur_conv1.b.view_of(), n, m.dur_conv1.inputs, m.dur_conv1.outputs, DURATION_TAPS)
+    gelu(mut d1.view_of_mut())
+    layer_norm(mut d1.view_of_mut(), m.dur_norm1.w.view_of(), m.dur_norm1.b.view_of())
+
+    let k2 = kernels(m.dur_conv2.w, m.dur_conv2.outputs, DURATION_TAPS, m.dur_conv2.inputs)
+    let d2 = convolve(d1.view_of(), k2.view_of(), m.dur_conv2.b.view_of(), n, m.dur_conv2.inputs, m.dur_conv2.outputs, DURATION_TAPS)
+    gelu(mut d2.view_of_mut())
+    layer_norm(mut d2.view_of_mut(), m.dur_norm2.w.view_of(), m.dur_norm2.b.view_of())
+
+    m.dur_out.apply(d2.view_of(), n)
+}
+
+priv fn decode_durations(m: Model, d: [f32], ids: [u64], speed: f32) -> Vec<u64> {
+    let c = m.config
+    let max_log = std.f32.log1p(400.0)
+    let out: Vec<u64> = Vec.with_capacity(ids.len())
+    for t in 0..ids.len() {
+        let clamped = std.f32.clamp(d[2 * t], 0.0, max_log)
+        let frames_f = std.f32.max(std.f32.round_ties_even(std.f32.expm1(clamped) / speed), 1.0)
+        let id = ids[t]
+        if c.phones[id] || c.edges[id] || d[2 * t + 1] > 0.0 {
+            out.push(frames_f.to_u64())
+        } else {
+            out.push(0)
+        }
+    }
+    out
+}
+
+priv fn lifter(i: u64) -> f32 {
+    if i == 0 { 2.0 } else { 1.0 / (1.0 + i.to_f32() / 4.0) }
+}
+
+priv fn vocode(
+    m: Model,
+    acoustic: [f32],
+    f0: [f32],
+    o: SynthOptions,
+    noise_opt: Option<Vec<f32>>,
+    phase_white_opt: Option<Vec<f32>>,
+) -> Vec<f32> fails { GgufError } {
+    let c = m.config
+    let frames = f0.len()
+    let samples = frames * c.hop
+
+    let h = m.harmonic.apply(acoustic, frames)
+    let hw = m.harmonic.outputs
+    let h_steps = c.hop / c.synth_hop
+    let split = c.cep_causal + c.cep_anti
+    let harmonic_frames = h_steps * frames + 3
+    let bins = c.synth_fft / 2 + 1
+
+    let phase_depth = if o.voice < c.phase_noise.len() { c.phase_noise[o.voice] } else { 0.0 }
+    let field: Vec<f32> = if phase_depth > 0.0 {
+        let rows = harmonic_frames + 2 * c.phase_smooth
+        let need = rows * bins
+        let white: Vec<f32> = match phase_white_opt {
+            .Some(w) => {
+                if w.len() < need {
+                    fail GgufError { message: "the phase noise given is shorter than the utterance needs" }
+                }
+                w.view_of()[0..need].to_vec()
+            },
+            .None => gaussian(need, o.seed.wrapping_add(104_729u32)),
+        }
+        phase_field(white.view_of(), bins, c.phase_smooth, phase_depth, c.phase_start, c.phase_full, c.sample_rate, c.synth_fft)
+    } else {
+        []
+    }
+
+    let pulses = pulse_train(f0, c.sample_rate, c.hop, c.harmonic_limit)
+    let cep_causal = c.cep_causal
+    let cep_anti = c.cep_anti
+    let synth_fft_sz = c.synth_fft
+    let max_h_sub = h_steps * frames - 1
+
+    let voiced = filter_stft(
+        pulses.view_of(),
+        m.synth_fft,
+        c.synth_hop,
+        harmonic_frames,
+        { (f: u64, mut cepstrum: [f32]) -> () =>
+            let sub = std.num.min(f, max_h_sub)
+            let here = sub / h_steps
+            let next = std.num.min((sub + 1) / h_steps, frames - 1)
+            for i in 0..cep_causal {
+                cepstrum[i] = 0.5 * (h[here * hw + i] + h[next * hw + i]) * lifter(i)
+            }
+            for i in 0..cep_anti {
+                let at = cep_causal + i
+                cepstrum[synth_fft_sz - 1 - i] = 0.5 * (h[here * hw + at] + h[next * hw + at]) * lifter(i + 1)
+            }
+            cepstrum[0] = cepstrum[0] + h[here * hw + split + (sub % h_steps)]
+        },
+        field.view_of(),
+        if field.is_empty() { 0 } else { bins },
+    )
+
+    let g = m.noise_head.apply(acoustic, frames)
+    let gw = m.noise_head.outputs
+    let g_steps = c.hop / c.noise_hop
+    let noise_cep = c.noise_cep
+    let max_g_sub = g_steps * frames - 1
+
+    let noise_buf: Vec<f32> = match noise_opt {
+        .Some(nb) => {
+            if nb.len() < samples {
+                fail GgufError { message: "the noise given is shorter than the utterance's samples" }
+            }
+            nb.view_of()[0..samples].to_vec()
+        },
+        .None => gaussian(samples, o.seed),
+    }
+
+    let empty_phase: Vec<f32> = []
+    let unvoiced = filter_stft(
+        noise_buf.view_of(),
+        m.noise_fft,
+        c.noise_hop,
+        g_steps * frames + 3,
+        { (f: u64, mut cepstrum: [f32]) -> () =>
+            let sub = std.num.min(f, max_g_sub)
+            let here = sub / g_steps
+            for i in 0..noise_cep {
+                cepstrum[i] = g[here * gw + i] * lifter(i)
+            }
+            cepstrum[0] = cepstrum[0] + g[here * gw + noise_cep + (sub % g_steps)]
+        },
+        empty_phase.view_of(),
+        0,
+    )
+
+    let mixed: Vec<f32> = Vec.with_capacity(samples)
+    for i in 0..samples {
+        mixed.push(voiced[i] + unvoiced[i])
+    }
+    mixed
+}
+
+/// Run full inference and return both `(SynthOutput, Stages)`.
+pub fn Model.stages(
+    m: Model,
+    ids: [u64],
+    stress: [u64],
+    o: SynthOptions,
+    noise_opt: Option<Vec<f32>>,
+    phase_white_opt: Option<Vec<f32>>,
+    durations_override: Option<Vec<u64>>,
+) -> (SynthOutput, Stages) fails { GgufError } {
+    let c = m.config
+    let n = ids.len()
+    let channels = c.channels
+    if n == 0 || n > c.max_tokens || stress.len() != n || o.voice >= c.voices.len() {
+        fail GgufError { message: "expected 1 to max_tokens ids, as many pitch marks, and a known voice" }
+    }
+    for i in 0..n {
+        if ids[i] >= c.symbols.len() || stress[i] >= c.pitch_values {
+            fail GgufError { message: "an id or a pitch mark is out of range" }
+        }
+    }
+    if c.input_layout == LAYOUT_YUE_L1_1 {
+        validate_yue_sequence(c.closure_policy, ids, stress, c.phones.view_of())?
+    }
+    if !(o.speed >= 0.25 && o.speed <= 4.0)
+        || !std.f32.is_finite(o.pitch_shift)
+        || !(o.pitch_range >= 0.0 && o.pitch_range <= 3.0)
+    {
+        fail GgufError { message: "speed must be between 0.25 and 4, pitch_shift finite and pitch_range between 0 and 3" }
+    }
+
+    let x = Vec.filled<f32>(n * channels, 0.0)
+    let tok_v = Vec.filled<f32>(channels, 0.0)
+    let pit_v = Vec.filled<f32>(channels, 0.0)
+    let voi_v = Vec.filled<f32>(channels, 0.0)
+    m.voices.values_into(o.voice * channels, channels, mut voi_v.view_of_mut(), 0)
+    for t in 0..n {
+        m.tokens.values_into(ids[t] * channels, channels, mut tok_v.view_of_mut(), 0)
+        m.stress.values_into(stress[t] * channels, channels, mut pit_v.view_of_mut(), 0)
+        let xb = t * channels
+        for i in 0..channels {
+            x[xb + i] = tok_v[i] + pit_v[i] + voi_v[i]
+        }
+    }
+
+    let hidden = run_stack(m, m.encoder, move x, n)
+    let predicted = predict_durations(m, hidden.view_of(), n)
+    let durations: Vec<u64> = match durations_override {
+        .Some(ov) => ov.clone(),
+        .None => decode_durations(m, predicted.view_of(), ids, o.speed),
+    }
+    if durations.len() != n {
+        fail GgufError { message: "expected a duration for each token" }
+    }
+    let frames: u64 = 0
+    for i in 0..n {
+        frames = frames.saturating_add(durations[i])
+    }
+    if frames == 0 || frames > c.max_frames {
+        fail GgufError { message: "the utterance has no frames or more than max_frames: split the text" }
+    }
+
+    let owner: Vec<u64> = Vec.with_capacity(frames)
+    let place: Vec<f32> = Vec.with_capacity(frames * 3)
+    for t in 0..n {
+        let count = durations[t]
+        let cf = count.to_f32()
+        let log_c = std.f32.log1p(cf) / 4.0
+        for k in 0..count {
+            owner.push(t)
+            let rel = (k.to_f32() + 0.5) / cf
+            place.push(rel)
+            place.push(1.0 - rel)
+            place.push(log_c)
+        }
+    }
+
+    let px = m.frame_position.apply(place.view_of(), frames)
+    let fv = Vec.filled<f32>(channels, 0.0)
+    m.frame_voices.values_into(o.voice * channels, channels, mut fv.view_of_mut(), 0)
+    for t in 0..frames {
+        let hb = owner[t] * channels
+        let pb = t * channels
+        for i in 0..channels {
+            px[pb + i] = px[pb + i] + hidden[hb + i] + fv[i]
+        }
+    }
+
+    let melody = run_stack(m, m.prosody_stack, move px, frames)
+    let prosody = m.prosody_head.apply(melody.view_of(), frames)
+
+    // Forced-voicing clamp for `VOWELS` tokens
+    for t in 0..frames {
+        if c.vowels[ids[owner[t]]] {
+            prosody[3 * t + 1] = std.f32.max(prosody[3 * t + 1], 2.0)
+        }
+    }
+
+    if o.pitch_range != 1.0 {
+        let v_sum: f32 = 0.0
+        let v_cnt: u64 = 0
+        for t in 0..frames {
+            if prosody[3 * t + 1] > 0.0 {
+                v_sum += prosody[3 * t]
+                v_cnt += 1
+            }
+        }
+        let mean = v_sum / std.num.max(v_cnt, 1).to_f32()
+        for t in 0..frames {
+            prosody[3 * t] = mean + (prosody[3 * t] - mean) * o.pitch_range
+        }
+    }
+
+    let told: Vec<f32> = Vec.with_capacity(frames * 3)
+    let f0: Vec<f32> = Vec.with_capacity(frames)
+    for t in 0..frames {
+        let p0 = prosody[3 * t]
+        let p1 = prosody[3 * t + 1]
+        let p2 = prosody[3 * t + 2]
+        told.push(std.f32.clamp(p0, -2.0, 1.8))
+        told.push(if p1 > 0.0 { 1.0 } else { 0.0 })
+        told.push(std.f32.clamp(p2, -4.5, 3.0))
+        let hz = std.f32.clamp(c.pitch_reference * std.f32.exp(p0 + o.pitch_shift), c.f0_min, c.f0_max)
+        f0.push(hz)
+    }
+
+    let ax = m.prosody_projection.apply(told.view_of(), frames)
+    for i in 0..ax.len() {
+        ax[i] = ax[i] + melody[i]
+    }
+    let acoustic = run_stack(m, m.acoustic_stack, move ax, frames)
+    let audio = vocode(m, acoustic.view_of(), f0.view_of(), o, noise_opt, phase_white_opt)?
+
+    let lead = if c.edges[ids[0]] { durations[0] } else { 0 }
+    let trail = if c.edges[ids[n - 1]] { durations[n - 1] } else { 0 }
+    edge_gain(mut audio.view_of_mut(), lead, trail, c.hop)
+
+    let out = SynthOutput { audio, durations, f0 }
+    let st = Stages { hidden, predicted, prosody, acoustic }
+    (out, st)
+}

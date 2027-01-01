@@ -1,0 +1,235 @@
+// Native Blood unit tests for `chibi_tts` (F16/Q8_0/Q4_1 blocks, linear_rows vs accumulate,
+// fast math polynomials, FFT, and Gaussian PRNG distribution).
+namespace chibi_tts
+
+@overflow(wrap)
+priv fn pseudo_vals(count: u64, seed: u64) -> Vec<f32> {
+    let state = (seed * 0x9E37_79B9_7F4A_7C15u64) | 1u64
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for _ in 0..count {
+        state = state ^ (state << 13u64)
+        state = state ^ (state >> 7u64)
+        state = state ^ (state << 17u64)
+        let v = (state >> 40u64).to_f32() / 8_388_608.0 - 1.0
+        out.push(v)
+    }
+    out
+}
+
+test "q8_0 and q4_1 block decoding matches exact ggml math" {
+    let q8 = Vec.filled<u8>(34, 0)
+    q8[0] = 0x00
+    q8[1] = 0x38 // f16 0.5
+    q8[2] = 0
+    q8[3] = 1
+    q8[4] = 0xFF
+    q8[5] = 127
+    q8[6] = 0x81
+    let w8 = Weights.Q8(move q8)
+    let out8 = Vec.filled<f32>(5, 0.0)
+    w8.values_into(0, 5, mut out8.view_of_mut(), 0)
+    assert out8[0] == 0.0 && out8[1] == 0.5 && out8[2] == -0.5 && out8[3] == 63.5 && out8[4] == -63.5
+
+    let q4 = Vec.filled<u8>(20, 0)
+    q4[0] = 0x00
+    q4[1] = 0x34 // d = 0.25
+    q4[2] = 0x00
+    q4[3] = 0xBC // m = -1.0
+    for j in 0..16 {
+        q4[4 + j] = (j.to_u8()) | (((15 - j).to_u8()) << 4u8)
+    }
+    let w4 = Weights.Q4(move q4)
+    let out4 = Vec.filled<f32>(32, 0.0)
+    w4.values_into(0, 32, mut out4.view_of_mut(), 0)
+    for j in 0..16 {
+        assert out4[j] == j.to_f32() * 0.25 - 1.0
+        assert out4[16 + j] == (15 - j).to_f32() * 0.25 - 1.0
+    }
+}
+
+test "linear_rows matches accumulate bit-for-bit on f32" {
+    let shapes: [(u64, u64, u64); 4] = [
+        (1, 256, 16),
+        (4, 3, 64),
+        (5, 300, 37),
+        (6, 192, 64),
+    ]
+    for s_idx in 0..4 {
+        let rows = shapes[s_idx].0
+        let inputs = shapes[s_idx].1
+        let outputs = shapes[s_idx].2
+        let x = pseudo_vals(rows * inputs, 7)
+        let bias = pseudo_vals(outputs, 11)
+        let w_dense = pseudo_vals(outputs * inputs, 3)
+        let by_inputs = Vec.filled<f32>(inputs * outputs, 0.0)
+        for o in 0..outputs {
+            for i in 0..inputs {
+                by_inputs[i * outputs + o] = w_dense[o * inputs + i]
+            }
+        }
+        let want = repeated_bias(bias.view_of(), rows, outputs)
+        accumulate(x.view_of(), by_inputs.view_of(), rows, inputs, outputs, mut want.view_of_mut())
+        let got = linear_rows(x.view_of(), Weights.F32(move w_dense), bias.view_of(), rows, inputs, outputs)
+        assert got.len() == want.len()
+        for k in 0..got.len() {
+            assert std.f32.to_bits(got[k]) == std.f32.to_bits(want[k])
+        }
+    }
+}
+
+test "fast math polynomials stay accurate" {
+    let worst_exp: f64 = 0.0
+    let worst_erf: f64 = 0.0
+    let worst_sin: f64 = 0.0
+    let worst_cos: f64 = 0.0
+    let worst_ln: f64 = 0.0
+
+    for i in 0..2000 {
+        let xf = (i.to_f32() - 1000.0) * 0.02
+        let e = fast_exp(xf).to_f64()
+        let ref_e = std.f64.exp(xf.to_f64())
+        let rel = std.f64.abs(e / ref_e - 1.0)
+        if rel > worst_exp { worst_exp = rel }
+
+        let er = fast_erf(xf * 0.25).to_f64()
+        let ref_er = std.f32.erf(xf * 0.25).to_f64()
+        let de = std.f64.abs(er - ref_er)
+        if de > worst_erf { worst_erf = de }
+
+        let sc = fast_sin_cos(xf * 3.0)
+        let ds = std.f64.abs(sc.0.to_f64() - std.f64.sin((xf * 3.0).to_f64()))
+        let dc = std.f64.abs(sc.1.to_f64() - std.f64.cos((xf * 3.0).to_f64()))
+        if ds > worst_sin { worst_sin = ds }
+        if dc > worst_cos { worst_cos = dc }
+
+        let xp = (i + 1).to_f32() * 0.01
+        let dl = std.f64.abs(fast_ln(xp).to_f64() - std.f64.ln(xp.to_f64()))
+        if dl > worst_ln { worst_ln = dl }
+    }
+    assert worst_exp < 5e-7
+    assert worst_erf < 1e-6
+    assert worst_sin < 2e-6
+    assert worst_cos < 2e-6
+    assert worst_ln < 1e-6
+}
+
+test "gaussian prng has zero mean and unit variance" {
+    let noise = gaussian(100_001, 7)
+    assert noise.len() == 100_001
+    let sum: f64 = 0.0
+    for i in 0..noise.len() {
+        sum += noise[i].to_f64()
+    }
+    let n = noise.len().to_f64()
+    let mean = sum / n
+    let var_sum: f64 = 0.0
+    for i in 0..noise.len() {
+        let d = noise[i].to_f64() - mean
+        var_sum += d * d
+    }
+    let variance = var_sum / n
+    assert std.f64.abs(mean) < 0.015
+    assert std.f64.abs(variance - 1.0) < 0.02
+}
+
+priv fn yue_phones_mask() -> Vec<bool> {
+    let not_phones: Set<str> = Set.new()
+    for i in 0..YUE_NOT_PHONES.len() {
+        let _ = not_phones.insert(YUE_NOT_PHONES[i].clone())
+    }
+    let out: Vec<bool> = Vec.with_capacity(SYMBOL_COUNT)
+    for i in 0..SYMBOL_COUNT {
+        out.push(!not_phones.contains(SYMBOLS[i]))
+    }
+    out
+}
+
+priv fn yue_sym_id(sym: str) -> u64 {
+    for i in 0..SYMBOL_COUNT {
+        if SYMBOLS[i] == sym {
+            return i
+        }
+    }
+    assert false
+    0
+}
+
+test "yue-l1-1 runtime sequence validation enforces closure policy and boundaries" {
+    let phones = yue_phones_mask()
+    let bos = yue_sym_id("<bos>")
+    let eos = yue_sym_id("<eos>")
+    let pad = yue_sym_id("<pad>")
+    let unk = yue_sym_id("<unk>")
+    let b_id = yue_sym_id("b")
+    let aa_id = yue_sym_id("aa")
+    let aak_id = yue_sym_id("aak")
+    let aap_id = yue_sym_id("aap")
+    let oet_id = yue_sym_id("oet")
+    let p_cl = yue_sym_id("p_cl")
+    let t_cl = yue_sym_id("t_cl")
+    let k_cl = yue_sym_id("k_cl")
+
+    // Valid split_closures sequence passes
+    let valid_split_ids: Vec<u64> = [bos, b_id, aak_id, k_cl, aap_id, p_cl, oet_id, t_cl, eos]
+    let valid_split_tones: Vec<u64> = [0, 0, 6, 0, 2, 0, 1, 0, 0]
+    let ok_split = try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), valid_split_ids.view_of(), valid_split_tones.view_of(), phones.view_of())
+    assert ok_split.is_ok()
+
+    // Valid atomic_unclamped sequence passes
+    let valid_atomic_ids: Vec<u64> = [bos, b_id, aak_id, aap_id, oet_id, eos]
+    let valid_atomic_tones: Vec<u64> = [0, 0, 6, 2, 1, 0]
+    let ok_atomic = try validate_yue_sequence(.Some(POLICY_ATOMIC_UNCLAMPED), valid_atomic_ids.view_of(), valid_atomic_tones.view_of(), phones.view_of())
+    assert ok_atomic.is_ok()
+
+    // Cross-policy 1: atomic sequence passed to split_closures MUST fail
+    let atomic_into_split = try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), valid_atomic_ids.view_of(), valid_atomic_tones.view_of(), phones.view_of())
+    assert atomic_into_split.is_err()
+
+    // Cross-policy 2: each closure ID (94=p_cl, 95=t_cl, 96=k_cl) passed to atomic_unclamped MUST fail
+    let split_into_atomic = try validate_yue_sequence(.Some(POLICY_ATOMIC_UNCLAMPED), valid_split_ids.view_of(), valid_split_tones.view_of(), phones.view_of())
+    assert split_into_atomic.is_err()
+    let p_in_atomic: Vec<u64> = [bos, aap_id, p_cl, eos]
+    let t_in_atomic: Vec<u64> = [bos, oet_id, t_cl, eos]
+    let k_in_atomic: Vec<u64> = [bos, aak_id, k_cl, eos]
+    let one_cl_tones: Vec<u64> = [0, 3, 0, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_ATOMIC_UNCLAMPED), p_in_atomic.view_of(), one_cl_tones.view_of(), phones.view_of())).is_err()
+    assert (try validate_yue_sequence(.Some(POLICY_ATOMIC_UNCLAMPED), t_in_atomic.view_of(), one_cl_tones.view_of(), phones.view_of())).is_err()
+    assert (try validate_yue_sequence(.Some(POLICY_ATOMIC_UNCLAMPED), k_in_atomic.view_of(), one_cl_tones.view_of(), phones.view_of())).is_err()
+
+    // Internal <eos> MUST fail
+    let int_eos_ids: Vec<u64> = [bos, aa_id, eos, aa_id, eos]
+    let int_eos_tones: Vec<u64> = [0, 1, 0, 1, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), int_eos_ids.view_of(), int_eos_tones.view_of(), phones.view_of())).is_err()
+
+    // Mismatched closure (aak + p_cl) MUST fail under split_closures
+    let mis_ids: Vec<u64> = [bos, aak_id, p_cl, eos]
+    let mis_tones: Vec<u64> = [0, 6, 0, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), mis_ids.view_of(), mis_tones.view_of(), phones.view_of())).is_err()
+
+    // Orphan closure after open final `aa` MUST fail
+    let orphan_ids: Vec<u64> = [bos, aa_id, k_cl, eos]
+    let orphan_tones: Vec<u64> = [0, 1, 0, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), orphan_ids.view_of(), orphan_tones.view_of(), phones.view_of())).is_err()
+
+    // Closure with non-zero stress MUST fail
+    let bad_cl_tone_ids: Vec<u64> = [bos, aak_id, k_cl, eos]
+    let bad_cl_tones: Vec<u64> = [0, 6, 1, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), bad_cl_tone_ids.view_of(), bad_cl_tones.view_of(), phones.view_of())).is_err()
+
+    // Missing <bos>/<eos>, internal <bos>/<eos>, <pad>, and <unk>-only MUST fail
+    let no_bos_ids: Vec<u64> = [aa_id, aa_id, eos]
+    let no_bos_tones: Vec<u64> = [1, 1, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), no_bos_ids.view_of(), no_bos_tones.view_of(), phones.view_of())).is_err()
+
+    let int_bos_ids: Vec<u64> = [bos, aa_id, bos, aa_id, eos]
+    let int_bos_tones: Vec<u64> = [0, 1, 0, 1, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), int_bos_ids.view_of(), int_bos_tones.view_of(), phones.view_of())).is_err()
+
+    let pad_ids: Vec<u64> = [bos, pad, aa_id, eos]
+    let pad_tones: Vec<u64> = [0, 0, 1, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), pad_ids.view_of(), pad_tones.view_of(), phones.view_of())).is_err()
+
+    let unk_only_ids: Vec<u64> = [bos, unk, eos]
+    let unk_only_tones: Vec<u64> = [0, 0, 0]
+    assert (try validate_yue_sequence(.Some(POLICY_SPLIT_CLOSURES), unk_only_ids.view_of(), unk_only_tones.view_of(), phones.view_of())).is_err()
+}

@@ -1,0 +1,203 @@
+// Native CLI for Blood `yue_frontend` (`--batch-jsonl`, `--text`, `--data-dir`, `--closure-policy`).
+namespace yue_frontend.cli
+
+@derive(std.Json)
+priv struct BatchInput {
+    text: str
+    closure_policy: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ErrorLine {
+    text: str
+    error: str
+}
+
+priv fn default_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("SMOLPICA_YUE_DATA_DIR") is .Some(dir) {
+        if !dir.is_empty() {
+            return dir
+        }
+    }
+    if std.sys.Fs.exists("yue_frontend/data/yue_lexicon.bin.zlib") ?? false {
+        return "yue_frontend/data"
+    }
+    if std.sys.Fs.exists("data/yue_lexicon.bin.zlib") ?? false {
+        return "data"
+    }
+    "yue_frontend/data"
+}
+
+priv fn load_frontend(data_dir: str) -> yue_frontend.YueFrontend needs { std.sys.Fs } fails { std.sys.IoError, yue_frontend.LexiconError } {
+    let yue_path = std.path.join(data_dir, "yue_lexicon.bin.zlib")
+    let cmu_path = std.path.join(data_dir, "en_cmudict.bin.zlib")
+    let yue_bytes = std.sys.Fs.read(yue_path)?
+    let cmu_bytes = std.sys.Fs.read(cmu_path)?
+    yue_frontend.YueFrontend.from_zlib(yue_bytes.view_of(), cmu_bytes.view_of())?
+}
+
+priv fn handle_jsonl_line(fe: yue_frontend.YueFrontend, raw_line: str, default_policy: yue_frontend.ClosurePolicy) -> str {
+    let trimmed = raw_line.trim()
+    let req = try { std.json.decode<BatchInput>(trimmed)? } catch {
+        e => {
+            let err = ErrorLine { text: trimmed, error: "invalid json: ${e.format()}" }
+            return std.json.encode(err)
+        },
+    }
+    let row_policy = match req.closure_policy {
+        .Some(p) => {
+            if yue_frontend.parse_closure_policy(p) is .Some(parsed) {
+                parsed
+            } else {
+                let err = ErrorLine {
+                    text: req.text,
+                    error: "unknown closure_policy '$p'; expected 'split_closures' or 'atomic_unclamped'",
+                }
+                return std.json.encode(err)
+            }
+        },
+        .None => default_policy,
+    }
+    try {
+        let out = fe.process(req.text, row_policy)?
+        std.json.encode(out)
+    } catch {
+        yue_frontend.ValidationError { message } => {
+            let err = ErrorLine { text: req.text, error: message }
+            std.json.encode(err)
+        },
+    }
+}
+
+priv fn write_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = "$s\n"
+    std.sys.Stdio.write_out(line)?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let batch_jsonl = false
+    let single_text: Option<str> = .None
+    let data_dir_opt: Option<str> = .None
+    let policy = yue_frontend.ClosurePolicy.SplitClosures
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--batch-jsonl" {
+            batch_jsonl = true
+            i += 1
+        } else if a == "--text" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("yue-frontend: --text requires an argument")
+                return 2
+            }
+            single_text = .Some(args[i].clone())
+            i += 1
+        } else if a == "--data-dir" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("yue-frontend: --data-dir requires an argument")
+                return 2
+            }
+            data_dir_opt = .Some(args[i].clone())
+            i += 1
+        } else if a == "--closure-policy" {
+            i += 1
+            if i >= args.len() {
+                std.sys.Stdio.eprintln("yue-frontend: --closure-policy requires an argument")
+                return 2
+            }
+            if yue_frontend.parse_closure_policy(args[i]) is .Some(p) {
+                policy = p
+            } else {
+                std.sys.Stdio.eprintln("yue-frontend: unknown --closure-policy '${args[i]}'")
+                return 2
+            }
+            i += 1
+        } else if a == "-h" || a == "--help" {
+            return try {
+                write_line("Usage: yue-frontend [--data-dir DIR] [--closure-policy split_closures|atomic_unclamped] (--batch-jsonl | --text TEXT)")?
+                0
+            } catch {
+                std.sys.IoError { .. } => 1,
+            }
+        } else {
+            std.sys.Stdio.eprintln("yue-frontend: unknown argument '$a'")
+            return 2
+        }
+    }
+
+    let data_dir = match data_dir_opt {
+        .Some(d) => d,
+        .None => default_data_dir(),
+    }
+
+    let fe = try { load_frontend(data_dir)? } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("yue-frontend: failed reading data from $path (data-dir=$data_dir)")
+            return 1
+        },
+        yue_frontend.LexiconError { message } => {
+            std.sys.Stdio.eprintln("yue-frontend: lexicon load error: $message")
+            return 1
+        },
+    }
+
+    if single_text is .Some(text) {
+        return try {
+            let out = fe.process(text, policy)?
+            write_line(std.json.encode(out))?
+            0
+        } catch {
+            yue_frontend.ValidationError { message } => {
+                std.sys.Stdio.eprintln("yue-frontend: error: $message")
+                1
+            },
+            std.sys.IoError { .. } => 1,
+        }
+    }
+
+    if !batch_jsonl {
+        std.sys.Stdio.eprintln("yue-frontend: pass either --batch-jsonl or --text TEXT")
+        return 2
+    }
+
+    // Streaming line-by-line stdin/stdout loop for persistent Python YueFrontendClient.
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    try {
+        while true {
+            let n = std.sys.Stdio.read_in(mut buf)?
+            while true {
+                let nl = std.bytes.find_byte(buf.view_of(), 0, buf.len(), '\n')
+                if nl >= buf.len() {
+                    break
+                }
+                let line_str = buf.to_str_range(0, nl)?
+                buf.consume(nl + 1)
+                if !line_str.trim().is_empty() {
+                    let resp = handle_jsonl_line(fe, line_str, policy)
+                    write_line(resp)?
+                }
+            }
+            if n == 0 {
+                if !buf.is_empty() {
+                    let tail = buf.to_str()?
+                    if !tail.trim().is_empty() {
+                        let resp = handle_jsonl_line(fe, tail, policy)
+                        write_line(resp)?
+                    }
+                }
+                break
+            }
+        }
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("yue-frontend: invalid UTF-8 on stdin")
+            1
+        },
+    }
+}

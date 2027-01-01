@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "layout": "yue-l1-1",
+  "devoice": "none",
+  "pitch_values": 9,
+  "tone_semantics": {
+    "0": "non-tonal (specials, punctuation, breaks, Cantonese initials, checked closures, English consonants, unstressed English vowels)",
+    "1": "Cantonese T1 (55 high level)",
+    "2": "Cantonese T2 (25 high rising, including checked changed tones e.g. gaap2/dip2)",
+    "3": "Cantonese T3 (33 mid level)",
+    "4": "Cantonese T4 (21 low falling)",
+    "5": "Cantonese T5 (23 low rising)",
+    "6": "Cantonese T6 (22 low level)",
+    "7": "English primary stress (CMUdict 1, en_* vowels only)",
+    "8": "English secondary stress (CMUdict 2, en_* vowels only)"
+  },
+  "reserved_unused_v1": [
+    "#1",
+    "#2"
+  ],
+  "groups": {
+    "specials": [
+      "<pad>",
+      "<bos>",
+      "<eos>",
+      "<sp>",
+      "<unk>"
+    ],
+    "punctuation": [
+      "#1",
+      "#2",
+      ",",
+      ".",
+      "?",
+      "!",
+      "—",
+      "…"
+    ],
+    "cantonese_initials": [
+      "b",
+      "p",
+      "m",
+      "f",
+      "d",
+      "t",
+      "n",
+      "l",
+      "g",
+      "k",
+      "ng",
+      "h",
+      "gw",
+      "kw",
+      "w",
+      "z",
+      "c",
+      "s",
+      "j"
+    ],
+    "cantonese_finals": [
+      "aa", "aai", "aau", "aam", "aan", "aang", "aap", "aat", "aak",
+      "a", "ai", "au", "am", "an", "ang", "ap", "at", "ak",
+      "e", "ei", "eu", "em", "en", "eng", "ep", "et", "ek",
+      "i", "iu", "im", "in", "ing", "ip", "it", "ik",
+      "o", "oi", "ou", "on", "ong", "ot", "ok",
+      "u", "ui", "um", "un", "ung", "up", "ut", "uk",
+      "oe", "oeng", "oek", "oet",
+      "eoi", "eon", "eot",
+      "yu", "yun", "yut",
+      "m_syl", "ng_syl"
+    ],
+    "checked_closures": [
+      "p_cl",
+      "t_cl",
+      "k_cl"
+    ],
+    "english_vowels": [
+      "en_AA", "en_AE", "en_AH", "en_AO", "en_AW",
+      "en_AY", "en_EH", "en_ER", "en_EY", "en_IH",
+      "en_IY", "en_OW", "en_OY", "en_UH", "en_UW"
+    ],
+    "english_consonants": [
+      "en_B", "en_CH", "en_D", "en_DH", "en_F", "en_G",
+      "en_HH", "en_JH", "en_K", "en_L", "en_M", "en_N",
+      "en_NG", "en_P", "en_R", "en_S", "en_SH", "en_T",
+      "en_TH", "en_V", "en_W", "en_Y", "en_Z", "en_ZH"
+    ]
+  },
+  "checked_finals": [
+    "aap", "aat", "aak",
+    "ap", "at", "ak",
+    "ep", "et", "ek",
+    "ip", "it", "ik",
+    "ot", "ok",
+    "up", "ut", "uk",
+    "oek", "oet",
+    "eot",
+    "yut"
+  ],
+  "not_phones": [
+    "<pad>",
+    "<bos>",
+    "<eos>",
+    "<sp>",
+    "#1",
+    "#2",
+    ",",
+    ".",
+    "?",
+    "!",
+    "—",
+    "…"
+  ],
+  "edges": [
+    "<bos>",
+    "<eos>"
+  ],
+  "default_closure_policy": "split_closures",
+  "closure_policies": {
+    "split_closures": {
+      "emit_closures": true,
+      "exclude_checked_finals_from_vowels": false
+    },
+    "atomic_unclamped": {
+      "emit_closures": false,
+      "exclude_checked_finals_from_vowels": true
+    }
+  }
+}

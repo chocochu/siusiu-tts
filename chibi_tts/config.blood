@@ -1,0 +1,321 @@
+// Model configuration & strict `yue-l1-1` contract metadata validator (zero silent fallbacks).
+namespace chibi_tts
+
+pub struct Config {
+    pub channels: u64
+    pub heads: u64
+    pub feedforward: u64
+    pub kernel: u64
+    pub encoder_layers: u64
+    pub prosody_layers: u64
+    pub acoustic_layers: u64
+    pub predictor: u64
+    pub hop: u64
+    pub sample_rate: f32
+    pub synth_fft: u64
+    pub synth_hop: u64
+    pub noise_fft: u64
+    pub noise_hop: u64
+    pub cep_causal: u64
+    pub cep_anti: u64
+    pub noise_cep: u64
+    pub harmonic_limit: f32
+    pub f0_min: f32
+    pub f0_max: f32
+    pub pitch_reference: f32
+    pub max_tokens: u64
+    pub max_frames: u64
+    pub input_layout: str
+    pub input_devoice: str
+    pub closure_policy: Option<str>
+    pub contract_sha256: Option<str>
+    pub symbols: Vec<str>
+    pub pitch_values: u64
+    pub voices: Vec<str>
+    pub phase_noise: Vec<f32>
+    pub phase_smooth: u64
+    pub phase_start: f32
+    pub phase_full: f32
+    pub phones: Vec<bool>
+    pub vowels: Vec<bool>
+    pub edges: Vec<bool>
+}
+
+priv const JA_NOT_PHONES: [str; 7] = ["<pad>", "<bos>", "<eos>", "<sp>", "_", "?", "!"]
+priv const JA_VOWELS: [str; 5] = ["a", "i", "u", "e", "o"]
+priv const ZH_NOT_PHONES: [str; 12] = [
+    "<pad>", "<bos>", "<eos>", "<sp>", "#1", "#2", ",", ".", "?", "!", "—", "…",
+]
+priv const ZH_VOWELS: [str; 38] = [
+    "a", "o", "e", "i", "u", "ü", "ai", "ei", "ao", "ou", "ia", "ie", "iao", "iu", "ua", "uo",
+    "uai", "ui", "üe", "an", "en", "ang", "eng", "ong", "ian", "in", "iang", "ing", "iong", "uan",
+    "un", "uang", "ueng", "üan", "ün", "er", "ir", "iz",
+]
+priv const EDGES: [str; 2] = ["<bos>", "<eos>"]
+
+priv fn str_in_slice(items: [str], needle: str) -> bool {
+    for i in 0..items.len() {
+        if items[i] == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn validate_override_list(field_name: str, list: Vec<str>, symbol_set: Set<str>) fails { GgufError } {
+    let seen: Set<str> = Set.new()
+    for i in 0..list.len() {
+        let entry = list[i]
+        if !symbol_set.contains(entry) {
+            fail GgufError { message: "$field_name contains unknown symbol \"$entry\"" }
+        }
+        if !seen.insert(entry.clone()) {
+            fail GgufError { message: "$field_name contains duplicate symbol \"$entry\"" }
+        }
+    }
+}
+
+pub fn Config.read(g: Gguf) -> Config fails { GgufError } {
+    let input_layout = g.get_str(meta_key("input.layout"))?
+    let input_devoice = g.get_str(meta_key("input.devoice"))?
+    let closure_policy: Option<str> = if g.has_key(meta_key("input.closure_policy")) {
+        .Some(g.get_str(meta_key("input.closure_policy"))?)
+    } else {
+        .None
+    }
+    let contract_sha256: Option<str> = if g.has_key(meta_key("input.contract_sha256")) {
+        .Some(g.get_str(meta_key("input.contract_sha256"))?)
+    } else {
+        .None
+    }
+    let symbols = g.get_strings(meta_key("input.symbols"))?
+    let pitch_values = g.get_u64_from_u32(meta_key("input.pitch_values"))?
+    let voices = g.get_strings(meta_key("voices"))?
+    let phase_noise = g.get_f32s(meta_key("phase_noise"))?
+    if phase_noise.len() != voices.len() {
+        fail GgufError { message: "${meta_key("phase_noise")} has ${phase_noise.len()} values for ${voices.len()} voices" }
+    }
+
+    let symbol_set: Set<str> = Set.new()
+    for i in 0..symbols.len() {
+        if !symbol_set.insert(symbols[i].clone()) {
+            fail GgufError { message: "${meta_key("input.symbols")} contains duplicate symbols" }
+        }
+    }
+
+    let not_phones_override: Option<Vec<str>> = if g.has_key(meta_key("input.not_phones")) {
+        let list = g.get_strings(meta_key("input.not_phones"))?
+        validate_override_list(meta_key("input.not_phones"), list, symbol_set)?
+        .Some(move list)
+    } else {
+        .None
+    }
+    let vowels_override: Option<Vec<str>> = if g.has_key(meta_key("input.vowels")) {
+        let list = g.get_strings(meta_key("input.vowels"))?
+        validate_override_list(meta_key("input.vowels"), list, symbol_set)?
+        .Some(move list)
+    } else {
+        .None
+    }
+
+    // Strict `yue-l1-1` metadata requirements (zero silent fallbacks)
+    if input_layout == LAYOUT_YUE_L1_1 {
+        if closure_policy.is_none() {
+            fail GgufError { message: "missing required metadata ${meta_key("input.closure_policy")} for layout $LAYOUT_YUE_L1_1" }
+        }
+        if not_phones_override.is_none() {
+            fail GgufError { message: "missing required metadata ${meta_key("input.not_phones")} for layout $LAYOUT_YUE_L1_1" }
+        }
+        if vowels_override.is_none() {
+            fail GgufError { message: "missing required metadata ${meta_key("input.vowels")} for layout $LAYOUT_YUE_L1_1" }
+        }
+        match contract_sha256 {
+            .Some(sha) if sha == CONTRACT_SHA256 => {},
+            .Some(sha) => fail GgufError { message: "${meta_key("input.contract_sha256")} mismatch: got \"$sha\", expected \"$CONTRACT_SHA256\"" },
+            .None => fail GgufError { message: "missing required metadata ${meta_key("input.contract_sha256")} for layout $LAYOUT_YUE_L1_1" },
+        }
+    }
+
+    // Validate supported layouts and build default masks
+    let default_not_phones: Set<str> = Set.new()
+    let default_vowels: Set<str> = Set.new()
+    if input_layout == LAYOUT_JA_L1_1 {
+        for i in 0..7 { let _ = default_not_phones.insert(JA_NOT_PHONES[i].clone()) }
+        for i in 0..5 { let _ = default_vowels.insert(JA_VOWELS[i].clone()) }
+    } else if input_layout == LAYOUT_ZH_L1_1 {
+        for i in 0..12 { let _ = default_not_phones.insert(ZH_NOT_PHONES[i].clone()) }
+        for i in 0..38 { let _ = default_vowels.insert(ZH_VOWELS[i].clone()) }
+    } else if input_layout == LAYOUT_YUE_L1_1 {
+        for i in 0..YUE_NOT_PHONES.len() { let _ = default_not_phones.insert(YUE_NOT_PHONES[i].clone()) }
+        match closure_policy {
+            .Some(p) if p == POLICY_SPLIT_CLOSURES => {
+                for i in 0..YUE_VOWELS_SPLIT_CLOSURES.len() {
+                    let _ = default_vowels.insert(YUE_VOWELS_SPLIT_CLOSURES[i].clone())
+                }
+            },
+            .Some(p) if p == POLICY_ATOMIC_UNCLAMPED => {
+                for i in 0..YUE_VOWELS_ATOMIC_UNCLAMPED.len() {
+                    let _ = default_vowels.insert(YUE_VOWELS_ATOMIC_UNCLAMPED[i].clone())
+                }
+            },
+            .Some(other) => fail GgufError {
+                message: "${meta_key("input.closure_policy")} is \"$other\"; expected \"$POLICY_SPLIT_CLOSURES\" or \"$POLICY_ATOMIC_UNCLAMPED\""
+            },
+            .None => fail GgufError { message: "missing closure_policy" },
+        }
+    } else {
+        fail GgufError {
+            message: "${meta_key("input.layout")} is $input_layout; this runtime reads $LAYOUT_JA_L1_1, $LAYOUT_ZH_L1_1, or $LAYOUT_YUE_L1_1"
+        }
+    }
+
+    let active_not_phones: Set<str> = match not_phones_override {
+        .Some(list) => {
+            let s: Set<str> = Set.new()
+            for i in 0..list.len() { let _ = s.insert(list[i].clone()) }
+            s
+        },
+        .None => default_not_phones.clone(),
+    }
+    let active_vowels: Set<str> = match vowels_override {
+        .Some(list) => {
+            let s: Set<str> = Set.new()
+            for i in 0..list.len() { let _ = s.insert(list[i].clone()) }
+            s
+        },
+        .None => default_vowels.clone(),
+    }
+
+    let phones: Vec<bool> = Vec.with_capacity(symbols.len())
+    let vowels: Vec<bool> = Vec.with_capacity(symbols.len())
+    let edges: Vec<bool> = Vec.with_capacity(symbols.len())
+    let vowel_count: u64 = 0
+    let edge_count: u64 = 0
+
+    for i in 0..symbols.len() {
+        let sym = symbols[i]
+        let is_p = !active_not_phones.contains(sym)
+        let is_v = active_vowels.contains(sym)
+        let is_e = str_in_slice(EDGES, sym)
+        if is_v && !is_p {
+            fail GgufError { message: "corrupted mask: symbol \"$sym\" appears in both input.vowels and input.not_phones" }
+        }
+        if is_v { vowel_count += 1 }
+        if is_e { edge_count += 1 }
+        phones.push(is_p)
+        vowels.push(is_v)
+        edges.push(is_e)
+    }
+
+    if vowel_count != active_vowels.len() || edge_count != 2 {
+        fail GgufError { message: "${meta_key("input.symbols")} lacks a vowel or an edge symbol" }
+    }
+
+    if input_layout == LAYOUT_YUE_L1_1 {
+        if symbols.len() != SYMBOL_COUNT {
+            fail GgufError { message: "${meta_key("input.symbols")} does not match the locked 136-symbol yue-l1-1 contract" }
+        }
+        for i in 0..SYMBOL_COUNT {
+            if symbols[i] != SYMBOLS[i] {
+                fail GgufError { message: "${meta_key("input.symbols")} does not match the locked 136-symbol yue-l1-1 contract" }
+            }
+        }
+        if pitch_values != PITCH_VALUES.to_u64() {
+            fail GgufError { message: "${meta_key("input.pitch_values")} is $pitch_values; yue-l1-1 requires $PITCH_VALUES" }
+        }
+        for i in 0..YUE_CHECKED_CLOSURES.len() {
+            let cl = YUE_CHECKED_CLOSURES[i]
+            if active_vowels.contains(cl) {
+                fail GgufError { message: "corrupted mask: checked closure \"$cl\" must never be in input.vowels" }
+            }
+        }
+        let pol = closure_policy ?? ""
+        if pol == POLICY_SPLIT_CLOSURES {
+            for i in 0..YUE_CHECKED_FINALS.len() {
+                let cf = YUE_CHECKED_FINALS[i]
+                if !active_vowels.contains(cf) {
+                    fail GgufError { message: "corrupted mask: split_closures requires checked final \"$cf\" in input.vowels" }
+                }
+            }
+        } else if pol == POLICY_ATOMIC_UNCLAMPED {
+            for i in 0..YUE_CHECKED_FINALS.len() {
+                let cf = YUE_CHECKED_FINALS[i]
+                if active_vowels.contains(cf) {
+                    fail GgufError { message: "corrupted mask: atomic_unclamped forbids checked final \"$cf\" in input.vowels" }
+                }
+            }
+        } else {
+            fail GgufError { message: "unknown closure_policy \"$pol\"" }
+        }
+        // Exact vowel set equality against expected policy set
+        let vowels_match = active_vowels.len() == default_vowels.len()
+        if vowels_match {
+            let items = active_vowels.items_view()
+            for i in 0..items.len() {
+                if !default_vowels.contains(items[i]) {
+                    vowels_match = false
+                    break
+                }
+            }
+        }
+        if !vowels_match {
+            fail GgufError {
+                message: "corrupted mask: input.vowels (${active_vowels.len()} entries) does not match policy \"$pol\" (${default_vowels.len()} entries)"
+            }
+        }
+        // Exact not_phones set equality against locked contract
+        let np_match = active_not_phones.len() == default_not_phones.len()
+        if np_match {
+            let items = active_not_phones.items_view()
+            for i in 0..items.len() {
+                if !default_not_phones.contains(items[i]) {
+                    np_match = false
+                    break
+                }
+            }
+        }
+        if !np_match {
+            fail GgufError { message: "corrupted mask: input.not_phones does not match locked yue-l1-1 contract" }
+        }
+    }
+
+    Config {
+        channels: g.get_u64_from_u32(meta_key("channels"))?,
+        heads: g.get_u64_from_u32(meta_key("heads"))?,
+        feedforward: g.get_u64_from_u32(meta_key("feedforward"))?,
+        kernel: g.get_u64_from_u32(meta_key("kernel"))?,
+        encoder_layers: g.get_u64_from_u32(meta_key("encoder_layers"))?,
+        prosody_layers: g.get_u64_from_u32(meta_key("prosody_layers"))?,
+        acoustic_layers: g.get_u64_from_u32(meta_key("acoustic_layers"))?,
+        predictor: g.get_u64_from_u32(meta_key("predictor_channels"))?,
+        hop: g.get_u64_from_u32(meta_key("hop"))?,
+        sample_rate: g.get_u32(meta_key("sample_rate"))?.to_f32(),
+        synth_fft: g.get_u64_from_u32(meta_key("synth_fft"))?,
+        synth_hop: g.get_u64_from_u32(meta_key("synth_hop"))?,
+        noise_fft: g.get_u64_from_u32(meta_key("noise_fft"))?,
+        noise_hop: g.get_u64_from_u32(meta_key("noise_hop"))?,
+        cep_causal: g.get_u64_from_u32(meta_key("cep_causal"))?,
+        cep_anti: g.get_u64_from_u32(meta_key("cep_anti"))?,
+        noise_cep: g.get_u64_from_u32(meta_key("noise_cep"))?,
+        harmonic_limit: g.get_f32(meta_key("harmonic_limit"))?,
+        f0_min: g.get_f32(meta_key("f0_min"))?,
+        f0_max: g.get_f32(meta_key("f0_max"))?,
+        pitch_reference: g.get_f32(meta_key("pitch_reference_hz"))?,
+        max_tokens: g.get_u64_from_u32(meta_key("max_tokens"))?,
+        max_frames: g.get_u64_from_u32(meta_key("max_frames"))?,
+        input_layout,
+        input_devoice,
+        closure_policy,
+        contract_sha256,
+        symbols,
+        pitch_values,
+        voices,
+        phase_noise,
+        phase_smooth: g.get_u64_from_u32(meta_key("phase_noise_smooth"))?,
+        phase_start: g.get_f32(meta_key("phase_noise_start"))?,
+        phase_full: g.get_f32(meta_key("phase_noise_full"))?,
+        phones,
+        vowels,
+        edges,
+    }
+}

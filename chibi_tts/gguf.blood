@@ -1,0 +1,359 @@
+// GGUF v2/v3 reader with strict typed key getters and tensor shape/alignment/bounds validation.
+namespace chibi_tts
+
+pub struct GgufError {
+    pub message: str
+}
+
+pub struct Tensor {
+    pub shape: Vec<u64>
+    pub weights: Weights
+}
+
+pub enum GgufValue {
+    U8(u8)
+    I8(i8)
+    U16(u16)
+    I16(i16)
+    U32(u32)
+    I32(i32)
+    F32(f32)
+    Bool(bool)
+    Str(str)
+    Array(Vec<GgufValue>)
+    U64(u64)
+    I64(i64)
+    F64(f64)
+}
+
+pub struct Gguf {
+    pub keys: Map<str, GgufValue>
+    pub tensors: Map<str, Tensor>
+}
+
+priv fn r_take(mut r: std.bytes.Reader, count: u64) -> [u8] fails { GgufError } {
+    if r.take(count) is .Some(b) {
+        b
+    } else {
+        fail GgufError { message: "the GGUF file is cut short" }
+    }
+}
+
+priv fn r_u8(mut r: std.bytes.Reader) -> u8 fails { GgufError } {
+    if r.u8() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_i8(mut r: std.bytes.Reader) -> i8 fails { GgufError } {
+    if r.i8() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_u16(mut r: std.bytes.Reader) -> u16 fails { GgufError } {
+    if r.u16_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_i16(mut r: std.bytes.Reader) -> i16 fails { GgufError } {
+    if r.i16_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_u32(mut r: std.bytes.Reader) -> u32 fails { GgufError } {
+    if r.u32_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_i32(mut r: std.bytes.Reader) -> i32 fails { GgufError } {
+    if r.i32_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_u64(mut r: std.bytes.Reader) -> u64 fails { GgufError } {
+    if r.u64_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_i64(mut r: std.bytes.Reader) -> i64 fails { GgufError } {
+    if r.i64_le() is .Some(v) { v } else { fail GgufError { message: "the GGUF file is cut short" } }
+}
+
+priv fn r_f32(mut r: std.bytes.Reader) -> f32 fails { GgufError } {
+    std.f32.from_bits(r_u32(mut r)?)
+}
+
+priv fn r_f64(mut r: std.bytes.Reader) -> f64 fails { GgufError } {
+    std.f64.from_bits(r_u64(mut r)?)
+}
+
+priv fn r_str(mut r: std.bytes.Reader) -> str fails { GgufError } {
+    let length = r_u64(mut r)?
+    let piece = r_take(mut r, length)?
+    try { std.text.from_utf8_slice(piece)? } catch {
+        std.Malformed { .. } => fail GgufError { message: "a GGUF string is not UTF-8" },
+    }
+}
+
+priv fn r_value(mut r: std.bytes.Reader, kind: u32) -> GgufValue fails { GgufError } {
+    match kind {
+        0 => .U8(r_u8(mut r)?),
+        1 => .I8(r_i8(mut r)?),
+        2 => .U16(r_u16(mut r)?),
+        3 => .I16(r_i16(mut r)?),
+        4 => .U32(r_u32(mut r)?),
+        5 => .I32(r_i32(mut r)?),
+        6 => .F32(r_f32(mut r)?),
+        7 => .Bool(r_u8(mut r)? != 0),
+        8 => .Str(r_str(mut r)?),
+        9 => {
+            let inner = r_u32(mut r)?
+            let count = r_u64(mut r)?
+            let items: Vec<GgufValue> = Vec.with_capacity(count)
+            for _ in 0..count {
+                items.push(r_value(mut r, inner)?)
+            }
+            .Array(move items)
+        },
+        10 => .U64(r_u64(mut r)?),
+        11 => .I64(r_i64(mut r)?),
+        12 => .F64(r_f64(mut r)?),
+        _ => fail GgufError { message: "unknown GGUF value type $kind" },
+    }
+}
+
+pub fn shape_text(shape: [u64]) -> str {
+    let b = std.text.Builder.new()
+    for i in 0..shape.len() {
+        if i > 0 { b.push_str(" x ") }
+        let n = ""
+        std.text.push_u64(mut n, shape[i])
+        b.push_str(n)
+    }
+    b.finish()
+}
+
+priv fn stored_size(name: str, kind: u32, count: u64) -> u64 fails { GgufError } {
+    match kind {
+        GGML_F32 => 4 * count,
+        GGML_F16 => 2 * count,
+        GGML_Q8_0 => {
+            if count % QUANT_BLOCK != 0 {
+                fail GgufError { message: "$name is not a whole number of blocks" }
+            }
+            34 * (count / QUANT_BLOCK)
+        },
+        GGML_Q4_1 => {
+            if count % QUANT_BLOCK != 0 {
+                fail GgufError { message: "$name is not a whole number of blocks" }
+            }
+            20 * (count / QUANT_BLOCK)
+        },
+        _ => fail GgufError { message: "$name: tensor type $kind is not read (float32, float16, Q8_0 and Q4_1 are)" },
+    }
+}
+
+priv struct TensorInfo {
+    name: str
+    shape: Vec<u64>
+    kind: u32
+    offset: u64
+}
+
+priv fn next_multiple_of(val: u64, align: u64) -> u64 {
+    if align <= 1 { return val }
+    let rem = val % align
+    if rem == 0 { val } else { val + (align - rem) }
+}
+
+priv fn bytes_to_f32_vec(raw: [u8], count: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let base = 4 * i
+        let bits = raw[base].to_u32()
+            | (raw[base + 1].to_u32() << 8)
+            | (raw[base + 2].to_u32() << 16)
+            | (raw[base + 3].to_u32() << 24)
+        out.push(std.f32.from_bits(bits))
+    }
+    out
+}
+
+pub fn gguf_read(bytes: [u8]) -> Gguf fails { GgufError } {
+    let r = std.bytes.Reader.new(bytes)
+    let magic = r_u32(mut r)?
+    if magic != 0x4655_4747 {
+        fail GgufError { message: "not a GGUF file" }
+    }
+    let _version = r_u32(mut r)?
+    let tensor_count = r_u64(mut r)?
+    let key_count = r_u64(mut r)?
+
+    let keys: Map<str, GgufValue> = Map.new()
+    for _ in 0..key_count {
+        let k = r_str(mut r)?
+        let kind = r_u32(mut r)?
+        let v = r_value(mut r, kind)?
+        keys.insert(move k, move v)
+    }
+
+    let alignment: u64 = match keys.get_view("general.alignment") {
+        .Some(.U32(a)) => a.to_u64(),
+        _ => 32,
+    }
+    if alignment == 0 {
+        fail GgufError { message: "general.alignment must be positive" }
+    }
+
+    let infos: Vec<TensorInfo> = Vec.with_capacity(tensor_count)
+    for _ in 0..tensor_count {
+        let name = r_str(mut r)?
+        let dims = r_u32(mut r)?.to_u64()
+        let raw_shape: Vec<u64> = Vec.with_capacity(dims)
+        for _ in 0..dims {
+            raw_shape.push(r_u64(mut r)?)
+        }
+        // Reverse from GGUF innermost-first to PyTorch outer-first order
+        let shape: Vec<u64> = Vec.with_capacity(dims)
+        let d_i = dims
+        while d_i > 0 {
+            d_i -= 1
+            shape.push(raw_shape[d_i])
+        }
+        let kind = r_u32(mut r)?
+        let offset = r_u64(mut r)?
+        infos.push(TensorInfo { name, shape, kind, offset })
+    }
+
+    let start = next_multiple_of(r.pos(), alignment)
+    let tensors: Map<str, Tensor> = Map.new()
+    for info in move infos {
+        let count: u64 = 1
+        for i in 0..info.shape.len() {
+            count = try { count.checked_mul(info.shape[i])? } catch {
+                std.Overflow {} => fail GgufError { message: "${info.name} shape overflows" },
+            }
+        }
+        let size = stored_size(info.name, info.kind, count)?
+        let begin = try { start.checked_add(info.offset)? } catch {
+            std.Overflow {} => fail GgufError { message: "${info.name} lies past the end" },
+        }
+        let end = try { begin.checked_add(size)? } catch {
+            std.Overflow {} => fail GgufError { message: "${info.name} lies past the end" },
+        }
+        if end > bytes.len() {
+            fail GgufError { message: "${info.name} lies past the end" }
+        }
+        let slice = bytes[begin..end]
+        let weights: Weights = match info.kind {
+            GGML_F32 => .F32(bytes_to_f32_vec(slice, count)),
+            GGML_F16 => .F16(slice.to_vec()),
+            GGML_Q8_0 => .Q8(slice.to_vec()),
+            _ => .Q4(slice.to_vec()),
+        }
+        tensors.insert(move info.name, Tensor { shape: move info.shape, weights: move weights })
+    }
+
+    Gguf { keys, tensors }
+}
+
+pub fn Gguf.has_key(g: Gguf, key: str) -> bool {
+    g.keys.contains(key)
+}
+
+pub fn Gguf.get_u32(g: Gguf, key: str) -> u32 fails { GgufError } {
+    match g.keys.get_view(key) {
+        .Some(.U32(v)) => v,
+        .Some(_) => fail GgufError { message: "key $key is not a u32" },
+        .None => fail GgufError { message: "the file has no key $key" },
+    }
+}
+
+pub fn Gguf.get_u64_from_u32(g: Gguf, key: str) -> u64 fails { GgufError } {
+    g.get_u32(key)?.to_u64()
+}
+
+pub fn Gguf.get_f32(g: Gguf, key: str) -> f32 fails { GgufError } {
+    match g.keys.get_view(key) {
+        .Some(.F32(v)) => v,
+        .Some(_) => fail GgufError { message: "key $key is not an f32" },
+        .None => fail GgufError { message: "the file has no key $key" },
+    }
+}
+
+pub fn Gguf.get_str(g: Gguf, key: str) -> str fails { GgufError } {
+    match g.keys.get_view(key) {
+        .Some(.Str(v)) => v.clone(),
+        .Some(_) => fail GgufError { message: "key $key is not a string" },
+        .None => fail GgufError { message: "the file has no key $key" },
+    }
+}
+
+pub fn Gguf.get_strings(g: Gguf, key: str) -> Vec<str> fails { GgufError } {
+    match g.keys.get_view(key) {
+        .Some(.Array(items)) => {
+            let out: Vec<str> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                match items[i] {
+                    .Str(s) => out.push(s.clone()),
+                    _ => fail GgufError { message: "key $key is not an array of strings" },
+                }
+            }
+            out
+        },
+        .Some(_) => fail GgufError { message: "key $key is not an array of strings" },
+        .None => fail GgufError { message: "the file has no key $key" },
+    }
+}
+
+pub fn Gguf.get_f32s(g: Gguf, key: str) -> Vec<f32> fails { GgufError } {
+    match g.keys.get_view(key) {
+        .Some(.Array(items)) => {
+            let out: Vec<f32> = Vec.with_capacity(items.len())
+            for i in 0..items.len() {
+                match items[i] {
+                    .F32(x) => out.push(x),
+                    _ => fail GgufError { message: "key $key is not an array of f32" },
+                }
+            }
+            out
+        },
+        .Some(_) => fail GgufError { message: "key $key is not an array of f32" },
+        .None => fail GgufError { message: "the file has no key $key" },
+    }
+}
+
+pub fn Gguf.require_layout(g: Gguf, architecture: str, layout: u32) fails { GgufError } {
+    let found = g.get_str("general.architecture")?
+    if found != architecture {
+        fail GgufError { message: "the file is $found, not $architecture" }
+    }
+    let version = try { g.get_u32("chibi.layout")? } catch {
+        GgufError { .. } => fail GgufError { message: "the file has no layout; this runtime reads layout $layout" },
+    }
+    if version != layout {
+        fail GgufError { message: "the file has layout $version; this runtime reads layout $layout" }
+    }
+}
+
+pub fn Gguf.require_tensors(g: Gguf, want_names: Vec<str>) fails { GgufError } {
+    let want: Set<str> = Set.new()
+    for i in 0..want_names.len() {
+        let _ = want.insert(want_names[i].clone())
+    }
+    let missing_count: u64 = 0
+    let first_missing = ""
+    for i in 0..want_names.len() {
+        if !g.tensors.contains(want_names[i]) {
+            if missing_count == 0 { first_missing = want_names[i].clone() }
+            missing_count += 1
+        }
+    }
+    if missing_count > 0 {
+        fail GgufError { message: "the file has no tensor $first_missing ($missing_count missing)" }
+    }
+    let extra_count: u64 = 0
+    let first_extra = ""
+    let present_keys = g.tensors.keys_view()
+    for i in 0..present_keys.len() {
+        if !want.contains(present_keys[i]) {
+            if extra_count == 0 { first_extra = present_keys[i].clone() }
+            extra_count += 1
+        }
+    }
+    if extra_count > 0 {
+        fail GgufError { message: "the file has a tensor $first_extra that the layout does not declare ($extra_count such)" }
+    }
+}

@@ -1,0 +1,150 @@
+{
+  "sources": {
+    "rime_chars": {
+      "sha256": "3e7938a81cc9434b9dca83af719d3b035c8a9aec493eb6edca10fd6036c66f8a",
+      "repo": "rime/rime-cantonese",
+      "commit": "7c38d08310ffafe8d408942cc3d1bd6719e7a9d1",
+      "license": "CC-BY-4.0",
+      "url": "https://raw.githubusercontent.com/rime/rime-cantonese/7c38d08310ffafe8d408942cc3d1bd6719e7a9d1/jyut6ping3.chars.dict.yaml"
+    },
+    "rime_words": {
+      "sha256": "10c11da85426f226e3d77cae11454842c3e39aa9001a4199c3626822d7b6bfa4",
+      "repo": "rime/rime-cantonese",
+      "commit": "7c38d08310ffafe8d408942cc3d1bd6719e7a9d1",
+      "license": "CC-BY-4.0",
+      "url": "https://raw.githubusercontent.com/rime/rime-cantonese/7c38d08310ffafe8d408942cc3d1bd6719e7a9d1/jyut6ping3.words.dict.yaml"
+    },
+    "cmudict": {
+      "sha256": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22",
+      "repo": "cmusphinx/cmudict",
+      "commit": "74790861f652b15e4ac49015a90074ad62a27690",
+      "license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/cmudict.dict"
+    },
+    "cmudict_license": {
+      "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a",
+      "repo": "cmusphinx/cmudict",
+      "commit": "74790861f652b15e4ac49015a90074ad62a27690",
+      "license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/cmusphinx/cmudict/74790861f652b15e4ac49015a90074ad62a27690/LICENSE"
+    },
+    "opencc_st": {
+      "sha256": "12db6e837e7c68a3055360aa7cb49e80e23e0ea4704fdce78a7ccda3730b4016",
+      "repo": "BYVoid/OpenCC",
+      "commit": "85cd9bb77114a9457f16e9cfddc2cb2cce7d96d9",
+      "license": "Apache-2.0",
+      "url": "https://raw.githubusercontent.com/BYVoid/OpenCC/85cd9bb77114a9457f16e9cfddc2cb2cce7d96d9/data/dictionary/STCharacters.txt"
+    }
+  },
+  "yue_lexicon": {
+    "rime_chars_parsed": 34362,
+    "rime_words_parsed": 225050,
+    "rime_char_exceptions": 0,
+    "rime_word_exceptions": 0,
+    "exception_samples": [],
+    "unique_chars": 26984,
+    "poly_chars": 6297,
+    "unique_syllables": 2420,
+    "rime_unique_words": 220501,
+    "delta_phrases_kept": 34502,
+    "anti_shadow_phrases_kept": 4623,
+    "total_phrases_embedded": 39125,
+    "ambiguous_simplified_phrases": 93,
+    "unambiguous_s2t_chars": 3448,
+    "skipped_ambiguous_s2t": 279,
+    "raw_bytes": 1028270,
+    "compressed_bytes": 573680
+  },
+  "en_cmudict": {
+    "total_lines": 135166,
+    "unique_words": 125923,
+    "skipped_alternates": 9114,
+    "exceptions": 129,
+    "exception_samples": [
+      {
+        "line": 1,
+        "reason": "non_word_key",
+        "word": "'bout"
+      },
+      {
+        "line": 2,
+        "reason": "non_word_key",
+        "word": "'cause"
+      },
+      {
+        "line": 3,
+        "reason": "non_word_key",
+        "word": "'course"
+      },
+      {
+        "line": 4,
+        "reason": "non_word_key",
+        "word": "'cuse"
+      },
+      {
+        "line": 5,
+        "reason": "non_word_key",
+        "word": "'em"
+      },
+      {
+        "line": 6,
+        "reason": "non_word_key",
+        "word": "'frisco"
+      },
+      {
+        "line": 7,
+        "reason": "non_word_key",
+        "word": "'gain"
+      },
+      {
+        "line": 8,
+        "reason": "non_word_key",
+        "word": "'kay"
+      },
+      {
+        "line": 9,
+        "reason": "non_word_key",
+        "word": "'m"
+      },
+      {
+        "line": 10,
+        "reason": "non_word_key",
+        "word": "'n"
+      },
+      {
+        "line": 11,
+        "reason": "non_word_key",
+        "word": "'round"
+      },
+      {
+        "line": 12,
+        "reason": "non_word_key",
+        "word": "'s"
+      },
+      {
+        "line": 13,
+        "reason": "non_word_key",
+        "word": "'til"
+      },
+      {
+        "line": 14,
+        "reason": "non_word_key",
+        "word": "'tis"
+      },
+      {
+        "line": 15,
+        "reason": "non_word_key",
+        "word": "'twas"
+      }
+    ],
+    "raw_bytes": 1475935,
+    "compressed_bytes": 744758
+  },
+  "outputs": {
+    "yue_lexicon.bin.zlib": 573680,
+    "en_cmudict.bin.zlib": 744758,
+    "total_asset_bytes": 1318438,
+    "total_asset_mib": 1.2574,
+    "budget_mib": 2.2
+  }
+}

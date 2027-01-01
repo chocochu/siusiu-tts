@@ -1,0 +1,143 @@
+// Native Blood M0/runtime verifier CLI (`chibi_tts.verify.main`): exact JSON contract parity with `m0-verify`.
+namespace chibi_tts.verify
+
+@derive(std.Json)
+pub struct VerifyRequest {
+    pub gguf_path: str
+    pub inspect_only: bool = false
+    pub ids: Vec<u64> = []
+    pub stress: Vec<u64> = []
+    pub voice: u64 = 0
+    pub speed: f32 = 1.0
+    pub pitch_shift: f32 = 0.0
+    pub pitch_range: f32 = 1.0
+    pub seed: u32 = 0
+    pub noise: Option<Vec<f32>> = .None
+    pub phase_white: Option<Vec<f32>> = .None
+    pub durations: Option<Vec<u64>> = .None
+}
+
+@derive(std.Json)
+pub struct MaskSummary {
+    pub input_layout: str
+    pub input_devoice: str
+    pub closure_policy: Option<str>
+    pub contract_sha256: Option<str>
+    pub symbol_count: u64
+    pub pitch_values: u64
+    pub voices: Vec<str>
+    pub vowel_symbols: Vec<str>
+    pub not_phone_symbols: Vec<str>
+    pub edge_symbols: Vec<str>
+}
+
+@derive(std.Json)
+pub struct StageResponse {
+    pub ok: bool
+    pub error: Option<str> = .None
+    pub masks: Option<MaskSummary> = .None
+    pub durations: Option<Vec<u64>> = .None
+    pub hidden: Option<Vec<f32>> = .None
+    pub predicted: Option<Vec<f32>> = .None
+    pub prosody: Option<Vec<f32>> = .None
+    pub acoustic: Option<Vec<f32>> = .None
+    pub f0: Option<Vec<f32>> = .None
+    pub audio: Option<Vec<f32>> = .None
+}
+
+pub fn build_mask_summary(c: chibi_tts.Config) -> MaskSummary {
+    let vowel_symbols: Vec<str> = []
+    let not_phone_symbols: Vec<str> = []
+    let edge_symbols: Vec<str> = []
+    for i in 0..c.symbols.len() {
+        if c.vowels[i] { vowel_symbols.push(c.symbols[i].clone()) }
+        if !c.phones[i] { not_phone_symbols.push(c.symbols[i].clone()) }
+        if c.edges[i] { edge_symbols.push(c.symbols[i].clone()) }
+    }
+    MaskSummary {
+        input_layout: c.input_layout.clone(),
+        input_devoice: c.input_devoice.clone(),
+        closure_policy: c.closure_policy.clone(),
+        contract_sha256: c.contract_sha256.clone(),
+        symbol_count: c.symbols.len(),
+        pitch_values: c.pitch_values,
+        voices: c.voices.clone(),
+        vowel_symbols,
+        not_phone_symbols,
+        edge_symbols,
+    }
+}
+
+priv fn err_response(msg: str) -> StageResponse {
+    StageResponse { ok: false, error: .Some(msg.clone()) }
+}
+
+priv fn run_request(req: VerifyRequest) -> StageResponse needs { std.sys.Fs } {
+    let bytes = try { std.sys.Fs.read(req.gguf_path)? } catch {
+        std.sys.IoError { .. } => return err_response("failed to read ${req.gguf_path}"),
+    }
+    let model = try { chibi_tts.Model.from_bytes(bytes.view_of())? } catch {
+        chibi_tts.GgufError { message } => return err_response(message),
+    }
+    let masks = build_mask_summary(model.config)
+    if req.inspect_only {
+        return StageResponse { ok: true, masks: .Some(move masks) }
+    }
+
+    let opts = chibi_tts.SynthOptions {
+        voice: req.voice,
+        speed: req.speed,
+        pitch_shift: req.pitch_shift,
+        pitch_range: req.pitch_range,
+        seed: req.seed,
+    }
+    try {
+        let pair = model.stages(
+            req.ids.view_of(),
+            req.stress.view_of(),
+            opts,
+            req.noise,
+            req.phase_white,
+            req.durations,
+        )?
+        let out = pair.0
+        let st = pair.1
+        StageResponse {
+            ok: true,
+            masks: .Some(move masks),
+            durations: .Some(move out.durations),
+            hidden: .Some(move st.hidden),
+            predicted: .Some(move st.predicted),
+            prosody: .Some(move st.prosody),
+            acoustic: .Some(move st.acoustic),
+            f0: .Some(move out.f0),
+            audio: .Some(move out.audio),
+        }
+    } catch {
+        chibi_tts.GgufError { message } => err_response(message),
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let raw = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        let req = std.json.decode<VerifyRequest>(raw)?
+        let resp = run_request(req)
+        let out = "${std.json.encode(resp)}\n"
+        std.sys.Stdio.write_out(out)?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("chibi-tts-verify: I/O error")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("chibi-tts-verify: invalid UTF-8 on stdin")
+            1
+        },
+        e => {
+            std.sys.Stdio.eprintln("chibi-tts-verify: JSON decode error: ${e.format()}")
+            1
+        },
+    }
+}

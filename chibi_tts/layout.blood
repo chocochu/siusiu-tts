@@ -1,0 +1,83 @@
+// Layout 2 specification for `chibi-tts` (`ja-l1-1`, `zh-l1-1`, `yue-l1-1`).
+namespace chibi_tts
+
+pub const ARCH: str = "chibi-tts"
+pub const LAYOUT_VERSION: u32 = 2
+pub const LAYOUT_JA_L1_1: str = "ja-l1-1"
+pub const LAYOUT_ZH_L1_1: str = "zh-l1-1"
+pub const DEVOICE_V2: str = "devoice-v2"
+pub const DEVOICE_NONE: str = "none"
+
+pub fn meta_key(name: str) -> str {
+    "$ARCH.$name"
+}
+
+priv fn push_pair(mut names: Vec<str>, prefix: str) {
+    names.push("$prefix.weight")
+    names.push("$prefix.bias")
+}
+
+pub fn expected_tensors(encoder: u64, prosody: u64, acoustic: u64) -> Vec<str> {
+    let names: Vec<str> = [
+        "tokens.weight",
+        "stress.weight",
+        "voices.weight",
+        "frame_voices.weight",
+    ]
+    let parts: [str; 10] = [
+        "duration.conv1",
+        "duration.norm1",
+        "duration.conv2",
+        "duration.norm2",
+        "duration.out",
+        "frame_position",
+        "prosody_head",
+        "prosody_projection",
+        "vocoder.harmonic",
+        "vocoder.noise",
+    ]
+    for i in 0..10 {
+        push_pair(mut names, parts[i])
+    }
+    let stack_names: [str; 3] = ["encoder", "prosody_stack", "acoustic_stack"]
+    let stack_layers: [u64; 3] = [encoder, prosody, acoustic]
+    let block_parts: [str; 7] = [
+        "norm1",
+        "attention.qkv",
+        "attention.out",
+        "norm2",
+        "depthwise",
+        "expand",
+        "project",
+    ]
+    for s in 0..3 {
+        let sname = stack_names[s]
+        push_pair(mut names, "$sname.norm")
+        for k in 0..stack_layers[s] {
+            for p in 0..7 {
+                push_pair(mut names, "$sname.blocks.$k.${block_parts[p]}")
+            }
+        }
+    }
+    names
+}
+
+pub fn require_fixed_layout(g: Gguf) fails { GgufError } {
+    let layout = g.get_str(meta_key("input.layout"))?
+    let devoice = g.get_str(meta_key("input.devoice"))?
+    if layout == LAYOUT_JA_L1_1 {
+        if devoice != DEVOICE_V2 {
+            fail GgufError { message: "${meta_key("input.devoice")} is $devoice; layout $LAYOUT_JA_L1_1 requires $DEVOICE_V2" }
+        }
+    } else if layout == LAYOUT_ZH_L1_1 {
+        if devoice != DEVOICE_NONE {
+            fail GgufError { message: "${meta_key("input.devoice")} is $devoice; layout $LAYOUT_ZH_L1_1 requires $DEVOICE_NONE" }
+        }
+    } else if layout == LAYOUT_YUE_L1_1 {
+        if devoice != DEVOICE_NONE {
+            fail GgufError { message: "${meta_key("input.devoice")} is $devoice; layout $LAYOUT_YUE_L1_1 requires $DEVOICE_NONE" }
+        }
+    } else {
+        fail GgufError { message: "${meta_key("input.layout")} is $layout; this runtime reads $LAYOUT_JA_L1_1, $LAYOUT_ZH_L1_1, or $LAYOUT_YUE_L1_1" }
+    }
+}

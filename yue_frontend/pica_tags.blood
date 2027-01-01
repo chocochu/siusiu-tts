@@ -1,0 +1,91 @@
+// Pica inline Jyutping tag emitter (`<|phon_start|>saa<|t1|> de<|t1|><|phon_end|>`).
+namespace yue_frontend
+
+@derive(Copy, Eq, Show)
+pub enum TagMode {
+    Plain
+    Sparse
+    Selective
+    AllMultiReading
+}
+
+pub enum UtterancePiece {
+    Cantonese(LexiconSpan)
+    Literal(str)
+}
+
+priv fn format_tagged_syllables(syls: Vec<str>) -> str {
+    let b = std.text.Builder.new()
+    b.push_str("<|phon_start|>")
+    for i in 0..syls.len() {
+        if i > 0 {
+            b.push_byte(' ')
+        }
+        let syl = syls[i]
+        let n = syl.len()
+        if n >= 2 {
+            let body: view str = syl[0..(n - 1)]
+            let tone: view str = syl[(n - 1)..n]
+            b.push_str(body)
+            b.push_str("<|t")
+            b.push_str(tone)
+            b.push_str("|>")
+        }
+    }
+    b.push_str("<|phon_end|>")
+    b.finish()
+}
+
+priv fn has_plane2_char(surface: str) -> bool {
+    for c in surface.chars() {
+        let cp: u32 = c
+        if cp >= 0x20000 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn should_tag(span: LexiconSpan, mode: TagMode) -> bool {
+    match mode {
+        .Plain => false,
+        .Sparse => span.is_override || has_plane2_char(span.surface),
+        .Selective => span.is_override || span.has_high_ambiguity_polyphone || has_plane2_char(span.surface),
+        .AllMultiReading => {
+            span.is_override || span.has_polyphone || span.has_high_ambiguity_polyphone || has_plane2_char(span.surface)
+        },
+    }
+}
+
+priv fn flush_pending(mut pending: Vec<str>, mut out: std.text.Builder) {
+    if !pending.is_empty() {
+        out.push_str(format_tagged_syllables(pending))
+        pending.clear()
+    }
+}
+
+pub fn render_pica_text(pieces: Vec<UtterancePiece>, mode: TagMode) -> str {
+    let out = std.text.Builder.new()
+    let pending: Vec<str> = []
+
+    for piece in pieces {
+        match piece {
+            .Cantonese(span) => {
+                if should_tag(span, mode) {
+                    for s in span.syllables {
+                        pending.push(s.canonical_jyutping.clone())
+                    }
+                } else {
+                    flush_pending(mut pending, mut out)
+                    out.push_str(span.surface)
+                }
+            },
+            .Literal(lit) => {
+                flush_pending(mut pending, mut out)
+                out.push_str(lit)
+            },
+        }
+    }
+    flush_pending(mut pending, mut out)
+    out.finish()
+}

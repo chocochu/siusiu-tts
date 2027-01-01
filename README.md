@@ -1,0 +1,77 @@
+<img src="assets/icon.svg" width="54" height="54" alt="">
+
+# smolpica-tts
+
+Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser or Node.js. The smaller Q8 model is **1.30 MiB**. The two models, WebAssembly modules and dictionaries together are **5.72 MiB**.
+
+> 下晝一齊去飲杯 coffee，好唔好？
+
+| Voice | Model | Weight size | Listen to the same sentence |
+| --- | --- | ---: | --- |
+| `hk_f1` · Female | Micro, Q8 | 2.49 MiB | [WAV · 2.89 s](assets/examples/hk_f1.wav) |
+| `hk_m1` · Male | Nano, Q8 | 1.30 MiB | [WAV · 2.72 s](assets/examples/hk_m1.wav) |
+
+## Try it offline
+
+Open **`smolpica-tts-2.5.0.html`** from the release files in a browser with WebAssembly SIMD support. Choose a voice, enter a sentence and select **Generate speech**. The page includes both voices. You can play the result or save it as a 24 kHz mono WAV.
+
+## Use the source
+
+Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. It creates a `runtime/` directory with the two Q8 models, two WebAssembly modules, two dictionaries, checksums and license files. These models and compiled modules are distributed separately from Git.
+
+With Node.js 22 or newer, run the following from the repository root. The example has no npm dependencies.
+
+```sh
+node examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" meeting.wav
+```
+
+For the [browser example](examples/index.html), run `python3 -m http.server 8000 --bind 127.0.0.1` from the same directory and open [localhost:8000/examples/](http://localhost:8000/examples/). The example synthesizes speech in a worker. It never sends your text to a server.
+
+### JavaScript
+
+The [same module](src/smolpica.mjs) works on the web and in [Node](examples/speak.mjs). In a browser, serve `src/` and `runtime/` as sibling directories on localhost or HTTPS. Load a voice once and reuse it for short utterances.
+
+```js
+import { loadVoice, encodeWav } from "./src/smolpica.mjs";
+
+const speak = await loadVoice("hk_m1");
+const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
+const wav = new Blob([encodeWav(pcm)], { type: "audio/wav" });
+```
+
+The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `hk_m1` and splits their final closures for `hk_f1`. Each model needs the matching policy.
+
+## Build and test
+
+The runtime is written in [Blood](https://github.com/anomalyco/blood). We tested the build with Blood 0.0.26. Python 3.10+ checks the speech symbol contract and packages the release. The contract check, Blood tests and build work without model files.
+
+```sh
+python3 contracts/codegen.py --check
+blood test
+bash scripts/build.sh
+target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
+```
+
+The build writes the WASM modules, dictionaries and notices to `runtime/` and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `chibi-tts-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+
+With `runtime/hk_f1.gguf` and `runtime/hk_m1.gguf` present, run the integration tests or rebuild the two downloads.
+
+```sh
+node --test tests/runtime.test.mjs
+python3 scripts/package.py
+```
+
+The packager runs the integration tests and writes a standalone HTML demo and runtime ZIP to `dist/`. To check an extracted ZIP on macOS, run `shasum -a 256 -c runtime/SHA256SUMS` from the checkout root. On Linux use `sha256sum -c runtime/SHA256SUMS`.
+
+## Scope and limitations
+
+- The [frontend](yue_frontend/) handles Cantonese pronunciation, text normalization and English stress. The [acoustic model and vocoder](chibi_tts/) turn speech tokens into audio. Both use the [same 136-symbol contract](contracts/yue_l1_1.json).
+- Each call supports up to 512 speech tokens and 3,000 acoustic frames (32 seconds). Split longer passages at sentence boundaries.
+- Listen back to names, telephone numbers, floor labels and mixed time formats. For example, spelling out a number digit by digit can prevent it being read as a single quantity.
+- The JavaScript wrapper scales down the entire utterance if the waveform peak exceeds 0.99. Direct float PCM callers should check peaks before converting to an integer format.
+
+## Voices and credits
+
+Both voices are synthetic. We generated speaker seeds with [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and used [Koelony Pica](https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview) to produce Cantonese references and training speech. The original runs did not record the exact upstream weight revisions. Pica's model card does not list all of its fine-tuning data.
+
+The project code and weights use [Apache 2.0](LICENSE). The compiled dictionaries include [Rime Cantonese](https://github.com/rime/rime-cantonese) under CC BY 4.0 and [CMUdict](yue_frontend/data/CMUDICT_LICENSE.txt) under BSD-2-Clause. Keep the [third-party notices](NOTICE), license and CMUdict terms with redistributed runtimes.

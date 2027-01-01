@@ -1,0 +1,371 @@
+// Symbol table, strict Jyutping/ARPAbet parsers, and sequence validation for `yue-l1-1`.
+namespace yue_frontend
+
+@derive(Copy, Eq, Show)
+pub enum ClosurePolicy {
+    SplitClosures
+    AtomicUnclamped
+}
+
+pub fn ClosurePolicy.as_str(p: ClosurePolicy) -> str {
+    match p {
+        .SplitClosures => POLICY_SPLIT_CLOSURES,
+        .AtomicUnclamped => POLICY_ATOMIC_UNCLAMPED,
+    }
+}
+
+pub fn parse_closure_policy(raw: str) -> Option<ClosurePolicy> {
+    match raw {
+        "split_closures" => .Some(.SplitClosures),
+        "atomic_unclamped" => .Some(.AtomicUnclamped),
+        _ => .None,
+    }
+}
+
+@derive(Eq, Show)
+pub struct ParsedYueSyllable {
+    pub initial: Option<u8>
+    pub final_id: u8
+    pub closure: Option<u8>
+    pub tone: u8
+    pub canonical_jyutping: str
+}
+
+pub fn ParsedYueSyllable.emit_tokens(
+    s: ParsedYueSyllable,
+    policy: ClosurePolicy,
+    mut ids: Vec<u8>,
+    mut tones: Vec<u8>,
+) {
+    if s.initial is .Some(init_id) {
+        ids.push(init_id)
+        tones.push(0)
+    }
+    ids.push(s.final_id)
+    tones.push(s.tone)
+    if policy is .SplitClosures {
+        if s.closure is .Some(cl_id) {
+            ids.push(cl_id)
+            tones.push(0)
+        }
+    }
+}
+
+pub fn symbol_id(sym: str) -> Option<u8> {
+    for i in 0..SYMBOL_COUNT {
+        if SYMBOLS[i] == sym {
+            return .Some(i.to_u8())
+        }
+    }
+    .None
+}
+
+pub fn symbol_str(id: u8) -> Option<str> {
+    let idx = id.to_u64()
+    if idx < SYMBOL_COUNT {
+        .Some(SYMBOLS[idx])
+    } else {
+        .None
+    }
+}
+
+pub fn is_yue_initial(id: u8) -> bool {
+    id >= YUE_INITIAL_START && id <= YUE_INITIAL_END
+}
+
+pub fn is_yue_final(id: u8) -> bool {
+    id >= YUE_FINAL_START && id <= YUE_FINAL_END
+}
+
+pub fn is_closure(id: u8) -> bool {
+    id >= CLOSURE_START && id <= CLOSURE_END
+}
+
+pub fn is_en_vowel(id: u8) -> bool {
+    id >= EN_VOWEL_START && id <= EN_VOWEL_END
+}
+
+pub fn is_en_consonant(id: u8) -> bool {
+    id >= EN_CONSONANT_START && id <= EN_CONSONANT_END
+}
+
+pub fn is_not_phone(id: u8) -> bool {
+    id <= SYM_ELLIPSIS && id != SYM_UNK
+}
+
+pub fn checked_closure_for_final(id: u8) -> Option<u8> {
+    if !is_yue_final(id) {
+        return .None
+    }
+    let s = SYMBOLS[id.to_u64()]
+    if s.is_empty() {
+        return .None
+    }
+    let last = s.byte(s.len() - 1)
+    match last {
+        'p' => .Some(SYM_P_CL),
+        't' => .Some(SYM_T_CL),
+        'k' => .Some(SYM_K_CL),
+        _ => .None,
+    }
+}
+
+pub fn is_checked_final(id: u8) -> bool {
+    checked_closure_for_final(id).is_some()
+}
+
+/// Strictly parse an external LSHK 2018 Jyutping syllable (`[a-z]+[1-6]`) without panicking on Unicode.
+pub fn parse_jyutping(raw: str) -> Option<ParsedYueSyllable> {
+    let trimmed = raw.trim()
+    let n = trimmed.len()
+    if n < 2 || !std.text.is_ascii(trimmed) {
+        return .None
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    let tone_byte = lower.byte(n - 1)
+    if tone_byte < '1' || tone_byte > '6' {
+        return .None
+    }
+    let tone: u8 = tone_byte - '0'
+    for i in 0..(n - 1) {
+        let b = lower.byte(i)
+        if b < 'a' || b > 'z' {
+            return .None
+        }
+    }
+    let body: view str = lower[0..(n - 1)]
+
+    // Syllabic nasals `m` and `ng` map to internal `m_syl` / `ng_syl` (never accept `m_syl` externally).
+    if body == "m" {
+        let fid = symbol_id("m_syl")?
+        return .Some(ParsedYueSyllable {
+            initial: .None,
+            final_id: fid,
+            closure: .None,
+            tone,
+            canonical_jyutping: lower,
+        })
+    }
+    if body == "ng" {
+        let fid = symbol_id("ng_syl")?
+        return .Some(ParsedYueSyllable {
+            initial: .None,
+            final_id: fid,
+            closure: .None,
+            tone,
+            canonical_jyutping: lower,
+        })
+    }
+    if body == "hm" {
+        let init_id = symbol_id("h")?
+        let fid = symbol_id("m_syl")?
+        return .Some(ParsedYueSyllable {
+            initial: .Some(init_id),
+            final_id: fid,
+            closure: .None,
+            tone,
+            canonical_jyutping: lower,
+        })
+    }
+    if body == "hng" {
+        let init_id = symbol_id("h")?
+        let fid = symbol_id("ng_syl")?
+        return .Some(ParsedYueSyllable {
+            initial: .Some(init_id),
+            final_id: fid,
+            closure: .None,
+            tone,
+            canonical_jyutping: lower,
+        })
+    }
+
+    // Try 2-letter initials (`ng`, `gw`, `kw`) first, then 1-letter initials, then zero-initial.
+    if body.len() > 2 {
+        let p2: view str = body[0..2]
+        if p2 == "ng" || p2 == "gw" || p2 == "kw" {
+            let init_opt = symbol_id(p2.to_owned())
+            let fin_s: view str = body[2..body.len()]
+            let fin_opt = symbol_id(fin_s.to_owned())
+            if init_opt is .Some(init_id) && fin_opt is .Some(fin_id) {
+                if is_yue_initial(init_id) && is_yue_final(fin_id) && fin_s != "m_syl" && fin_s != "ng_syl" {
+                    return .Some(ParsedYueSyllable {
+                        initial: .Some(init_id),
+                        final_id: fin_id,
+                        closure: checked_closure_for_final(fin_id),
+                        tone,
+                        canonical_jyutping: lower,
+                    })
+                }
+            }
+        }
+    }
+
+    if body.len() > 1 {
+        let p1: view str = body[0..1]
+        let init_opt = symbol_id(p1.to_owned())
+        let fin_s: view str = body[1..body.len()]
+        let fin_opt = symbol_id(fin_s.to_owned())
+        if init_opt is .Some(init_id) && fin_opt is .Some(fin_id) {
+            if is_yue_initial(init_id) && is_yue_final(fin_id) && fin_s != "m_syl" && fin_s != "ng_syl" {
+                return .Some(ParsedYueSyllable {
+                    initial: .Some(init_id),
+                    final_id: fin_id,
+                    closure: checked_closure_for_final(fin_id),
+                    tone,
+                    canonical_jyutping: lower,
+                })
+            }
+        }
+    }
+
+    // Zero-initial syllable (e.g. `aa3`, `uk1`, `o1`, `am1`, `um4`)
+    if symbol_id(body.to_owned()) is .Some(fin_id) {
+        if is_yue_final(fin_id) && body != "m_syl" && body != "ng_syl" {
+            return .Some(ParsedYueSyllable {
+                initial: .None,
+                final_id: fin_id,
+                closure: checked_closure_for_final(fin_id),
+                tone,
+                canonical_jyutping: lower,
+            })
+        }
+    }
+    .None
+}
+
+/// Strictly parse a CMUdict ARPAbet token (`AH0`, `IY1`, `OY2`, `CH`, `NG`) -> `(symbol_id, stress)`.
+/// Vowels require trailing stress digit `0`/`1`/`2` (mapped to 0/7/8); consonants forbid any digit.
+pub fn parse_english_phone(raw: str) -> Option<(u8, u8)> {
+    let trimmed = raw.trim()
+    let n = trimmed.len()
+    if n == 0 || !std.text.is_ascii(trimmed) {
+        return .None
+    }
+    let upper = std.text.ascii_upper_str(trimmed)
+    let last = upper.byte(n - 1)
+    let has_digit = last >= '0' && last <= '9'
+    let base: str = if has_digit {
+        if n < 2 { return .None }
+        let b: view str = upper[0..(n - 1)]
+        b.to_owned()
+    } else {
+        upper.clone()
+    }
+    for i in 0..base.len() {
+        let ch = base.byte(i)
+        if ch < 'A' || ch > 'Z' {
+            return .None
+        }
+    }
+    let sym = "en_$base"
+    let id = symbol_id(sym)?
+    if is_en_vowel(id) {
+        if !has_digit {
+            return .None
+        }
+        let stress: u8 = match last {
+            '0' => 0,
+            '1' => 7,
+            '2' => 8,
+            _ => return .None,
+        }
+        .Some((id, stress))
+    } else if is_en_consonant(id) {
+        if has_digit {
+            return .None
+        }
+        .Some((id, 0))
+    } else {
+        .None
+    }
+}
+
+pub struct ValidationError {
+    pub message: str
+}
+
+@derive(Copy, Eq)
+pub struct ValidationOptions {
+    pub allow_reserved_breaks: bool = false
+    pub allow_unk: bool = false
+}
+
+/// Validate a complete `yue-l1-1` token sequence with zero silent rewriting.
+pub fn validate_sequence(
+    ids: [u8],
+    tones: [u8],
+    policy: ClosurePolicy,
+    opts: ValidationOptions,
+) fails { ValidationError } {
+    if ids.len() != tones.len() {
+        fail ValidationError { message: "ids length ${ids.len()} != tones length ${tones.len()}" }
+    }
+    if ids.len() < 3 || ids[0] != SYM_BOS || ids[ids.len() - 1] != SYM_EOS {
+        fail ValidationError { message: "sequence must run from <bos> to <eos> with phonemes between" }
+    }
+
+    let last_idx = ids.len() - 1
+    let has_known_phone = false
+
+    for i in 0..ids.len() {
+        let id = ids[i]
+        let t = tones[i]
+
+        if id.to_u64() >= SYMBOL_COUNT || id == SYM_PAD {
+            fail ValidationError { message: "invalid or <pad> symbol id $id at index $i" }
+        }
+        if (id == SYM_BOS && i != 0) || (id == SYM_EOS && i != last_idx) {
+            fail ValidationError { message: "edge symbol $id forbidden inside utterance at index $i" }
+        }
+        if t >= PITCH_VALUES {
+            fail ValidationError { message: "tone/stress $t out of range at index $i" }
+        }
+        if !opts.allow_reserved_breaks && (id == SYM_BREAK_1 || id == SYM_BREAK_2) {
+            fail ValidationError { message: "reserved v1-unused break symbol $id at index $i" }
+        }
+        if id == SYM_UNK && !opts.allow_unk {
+            fail ValidationError { message: "<unk> forbidden under strict v1 policy at index $i" }
+        }
+        if !is_not_phone(id) && id != SYM_UNK {
+            has_known_phone = true
+        }
+
+        if is_yue_final(id) {
+            if t < 1 || t > 6 {
+                fail ValidationError { message: "Cantonese final $id must have tone 1..6, got $t at index $i" }
+            }
+            if policy is .SplitClosures {
+                if checked_closure_for_final(id) is .Some(expected_cl) {
+                    if i + 1 >= ids.len() || ids[i + 1] != expected_cl {
+                        fail ValidationError { message: "split_closures requires closure $expected_cl after checked final $id at index $i" }
+                    }
+                }
+            }
+        } else if is_closure(id) {
+            if t != 0 {
+                fail ValidationError { message: "closure $id must have tone 0, got $t at index $i" }
+            }
+            if policy is .AtomicUnclamped {
+                fail ValidationError { message: "closure $id forbidden under atomic_unclamped at index $i" }
+            }
+            if i == 0 {
+                fail ValidationError { message: "orphan closure $id at index 0" }
+            }
+            let prev = ids[i - 1]
+            let prev_cl = checked_closure_for_final(prev)
+            if prev_cl != .Some(id) {
+                fail ValidationError { message: "orphan or mismatched closure $id after $prev at index $i" }
+            }
+        } else if is_en_vowel(id) {
+            if t != 0 && t != 7 && t != 8 {
+                fail ValidationError { message: "English vowel $id must have stress 0, 7, or 8, got $t at index $i" }
+            }
+        } else if t != 0 {
+            fail ValidationError { message: "non-vowel/non-final $id must have tone/stress 0, got $t at index $i" }
+        }
+    }
+
+    if !has_known_phone {
+        fail ValidationError { message: "sequence has no known pronounceable phonemes" }
+    }
+}

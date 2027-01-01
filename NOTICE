@@ -1,0 +1,151 @@
+smolpica-tts (Hong Kong Cantonese + English on-device speech synthesizer)
+Copyright 2026 smolpica-tts contributors
+
+The project's code and trained acoustic model weights use the Apache License,
+Version 2.0 (see LICENSE). Third-party code and data retain their own licenses.
+Distribute LICENSE, NOTICE and CMUDICT_LICENSE.txt with the native and web
+runtimes.
+
+Upstream and third-party notices:
+
+1. Acoustic network, source-filter vocoder, layout-2 GGUF format, and Blood runtime (`chibi_tts/`):
+   - mili-tts (Python package `mili_tts`, Mandarin module `mili_tts.mili_tts_zh`)
+     Copyright 2026 Kevin Zhou and contributors
+     Licensed under the Apache License, Version 2.0.
+     https://github.com/kevinzhow/mili-tts
+   - chibi_tts_flutter (reference rev 114bf3142e45d5c21ad97385ec8c7d8a7a0c151d)
+     Copyright 2026 chibi_tts_flutter Contributors
+     Licensed under the Apache License, Version 2.0.
+     https://github.com/kevinzhow/chibi_tts_flutter
+   - chibi-runtime (chibi-core and chibi-tts) & chibi-tts
+     Copyright 2026 Sakasegawa / simulacra-inc
+     Licensed under the Apache License, Version 2.0.
+     https://github.com/simulacra-inc/chibi-runtime
+     https://github.com/simulacra-inc/chibi-tts
+     Ported to Blood in `chibi_tts/` with strict `yue-l1-1` contract metadata validation
+     (`closure_policy`, `contract_sha256`, `not_phones`, `vowels`), portable `std.simd.f32x4`
+     tiled matrix kernels, and zero-import `wasm32-unknown-unknown` cdylib exports.
+   - tiny-voca by Muhammed Nazeem (n4ze3m)
+     Licensed under the Apache License, Version 2.0.
+     https://github.com/n4ze3m/tiny-voca
+
+2. Teacher, voice-bootstrap, ASR, alignment, and evaluation models:
+   - koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview (Apache License 2.0)
+     https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview
+     (Note: upstream preview model card does not enumerate fine-tuning corpora.)
+   - Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign & Qwen3-TTS-12Hz-1.7B-Base (Apache License 2.0)
+     https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+     https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base
+     Both v2.5 voices use synthetic VoiceDesign seeds followed by Pica synthesis.
+     The original runs did not record the exact upstream model revisions.
+   - koelony/Qwen3-ASR-1.7B-Cantonese-HK (Apache License 2.0)
+     https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK
+   - Qwen/Qwen3-ForcedAligner-0.6B (Apache License 2.0)
+     https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B
+   - FunAudioLLM/SenseVoiceSmall (FunASR Model License Agreement; offline M4 evaluation only,
+     never redistributed or used in training/QC/runtime; future evals use MIT Whisper)
+     https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+   - openai/whisper-large-v3-turbo (MIT License; offline evaluation)
+     https://huggingface.co/openai/whisper-large-v3-turbo
+   - facebook/w2v-bert-2.0 (MIT License)
+     https://huggingface.co/facebook/w2v-bert-2.0
+   - chenchenzi/HKCantonese_models (MIT License; offline M2 alignment only)
+     https://github.com/chenchenzi/HKCantonese_models
+
+3. Separately licensed lexicon assets compiled for yue_frontend (M1+):
+   - rime/rime-cantonese by CanCLID (Creative Commons Attribution 4.0 International, CC-BY-4.0)
+     Pinned commit: 7c38d08310ffafe8d408942cc3d1bd6719e7a9d1
+     https://github.com/rime/rime-cantonese
+     https://creativecommons.org/licenses/by/4.0/
+     Compiled and delta-pruned into `yue_frontend/data/yue_lexicon.bin.zlib`; retains CanCLID
+     attribution and modification notice.
+   - CMU Pronouncing Dictionary (cmusphinx/cmudict, BSD-2-Clause License)
+     Pinned commit: 74790861f652b15e4ac49015a90074ad62a27690
+     https://github.com/cmusphinx/cmudict
+     Compiled into `yue_frontend/data/en_cmudict.bin.zlib`; full upstream copyright and
+     redistribution notice retained in `yue_frontend/data/CMUDICT_LICENSE.txt`.
+   - OpenCC STCharacters.txt (BYVoid/OpenCC, Apache License 2.0)
+     Pinned commit: 85cd9bb77114a9457f16e9cfddc2cb2cce7d96d9
+     https://github.com/BYVoid/OpenCC
+     The frontend embeds 3,448 unambiguous one-to-one Simplified-to-Traditional
+     character mappings extracted from STCharacters.txt.
+     The OpenCC library is not linked.
+
+4. Text corpora used for offline synthetic prompts:
+   - Hong Kong Cantonese Corpus (HKCanCor) by K. K. Luke and May L. Y. Wong (2015),
+     "The Hong Kong Cantonese Corpus: Design and Uses", Journal of Chinese Linguistics Monograph
+     Series 25, 312-333. Licensed under CC-BY-4.0 (https://github.com/fcbond/hkcancor).
+     https://creativecommons.org/licenses/by/4.0/
+     Cleaned of transcription markup, repairs, and incomplete fragments for offline prompt selection.
+   - Mozilla Common Voice `yue` and `zh-HK` sentence-collector text prompts (CC0-1.0, text-only).
+
+5. Blood 0.0.26 runtime and standard library
+   https://github.com/anomalyco/blood/blob/v0.0.26/THIRD-PARTY-NOTICES.md
+
+MIT License
+
+Blood, Copyright (c) 2026 Anomaly
+musl (WASM math), Copyright © 2005-2020 Rich Felker, et al.
+https://musl.libc.org/
+Żmij (decimal formatting), Copyright (c) 2025 Victor Zverovich
+https://github.com/vitaut/zmij
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+FDLIBM (standard library math, LicenseRef-FDLIBM)
+https://www.netlib.org/fdlibm/
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this software
+is freely granted, provided that this notice is preserved.
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+Copyright 2004 Sun Microsystems, Inc.  All Rights Reserved.
+
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
+Dragonbox (decimal formatting, Apache-2.0 WITH LLVM-exception)
+Copyright 2020-2025 Junekey Jeon
+https://github.com/jk-jeon/dragonbox
+
+The Apache License, Version 2.0 is in LICENSE. The following LLVM exceptions apply.
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into an Object form of such source code, you
+may redistribute such embedded portions in such Object form without complying
+with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+In addition, if you combine or link compiled forms of this Software with
+software that is licensed under the GPLv2 ("Combined Software") and if a
+court of competent jurisdiction determines that the patent provision (Section
+3), the indemnity provision (Section 9) or other Section of the License
+conflicts with the conditions of the GPLv2, you may retroactively and
+prospectively choose to deem waived or otherwise exclude such Section(s) of
+the License, but only in their entirety and only with respect to the Combined
+Software.

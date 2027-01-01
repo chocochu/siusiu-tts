@@ -1,0 +1,430 @@
+// Compact GGUF tensor storage (F32, F16, Q8_0, Q4_1) and SIMD-accelerated tiled matrix products.
+namespace chibi_tts
+
+pub const GGML_F32: u32 = 0
+pub const GGML_F16: u32 = 1
+pub const GGML_Q4_1: u32 = 3
+pub const GGML_Q8_0: u32 = 8
+pub const QUANT_BLOCK: u64 = 32
+
+priv const TILE_ROWS: u64 = 4
+priv const TILE_COLS: u64 = 16
+priv const TILE_SPAN: u64 = 256
+
+pub enum Weights {
+    F32(Vec<f32>)
+    F16(Vec<u8>)
+    Q8(Vec<u8>)
+    Q4(Vec<u8>)
+}
+
+/// Convert IEEE-754 binary16 bits to f32 (exact match for ggml / chibi-core).
+pub fn half_bits(bits: u16) -> f32 {
+    std.f16.from_bits(bits).to_f32()
+}
+
+pub fn half_at(raw: [u8], at: u64) -> f32 {
+    let lo = raw[at].to_u16()
+    let hi = raw[at + 1].to_u16()
+    half_bits(lo | (hi << 8))
+}
+
+priv fn u8_to_i8_f32(b: u8) -> f32 {
+    if b >= 128 {
+        (b.to_i32() - 256).to_f32()
+    } else {
+        b.to_i32().to_f32()
+    }
+}
+
+pub fn Weights.kind(w: Weights) -> str {
+    match w {
+        .F32(_) => "f32",
+        .F16(_) => "f16",
+        .Q8(_) => "q8",
+        .Q4(_) => "q4",
+    }
+}
+
+/// Decode `start..start + count` elements in row-major order into `out[out_offset..]`.
+pub fn Weights.values_into(w: Weights, start: u64, count: u64, mut out: [f32], out_offset: u64) {
+    match w {
+        .F32(data) => {
+            for k in 0..count {
+                out[out_offset + k] = data[start + k]
+            }
+        },
+        .F16(raw) => {
+            let rv = raw.view_of()
+            for k in 0..count {
+                out[out_offset + k] = half_at(rv, 2 * (start + k))
+            }
+        },
+        .Q8(raw) => {
+            let rv = raw.view_of()
+            let k: u64 = 0
+            while k < count {
+                let block = (start + k) / QUANT_BLOCK
+                let within = (start + k) % QUANT_BLOCK
+                let take = std.num.min(QUANT_BLOCK - within, count - k)
+                let base = 34 * block
+                let d = half_at(rv, base)
+                for j in 0..take {
+                    out[out_offset + k + j] = u8_to_i8_f32(rv[base + 2 + within + j]) * d
+                }
+                k += take
+            }
+        },
+        .Q4(raw) => {
+            let rv = raw.view_of()
+            let k: u64 = 0
+            while k < count {
+                let block = (start + k) / QUANT_BLOCK
+                let within = (start + k) % QUANT_BLOCK
+                let take = std.num.min(QUANT_BLOCK - within, count - k)
+                let base = 20 * block
+                let d = half_at(rv, base)
+                let m = half_at(rv, base + 2)
+                for j in 0..take {
+                    let v = within + j
+                    let q = if v < 16 { rv[base + 4 + v] & 15 } else { rv[base + 4 + v - 16] >> 4 }
+                    out[out_offset + k + j] = q.to_f32() * d + m
+                }
+                k += take
+            }
+        },
+    }
+}
+
+/// Fast 16-element decode starting at a multiple of 16 (single half-block, zero inner branch).
+pub fn Weights.values16_into(w: Weights, start: u64, mut out: [f32], out_offset: u64) {
+    match w {
+        .Q8(raw) => {
+            let rv = raw.view_of()
+            let block = start / QUANT_BLOCK
+            let half = (start % QUANT_BLOCK) / 16
+            let base = 34 * block
+            let d = half_at(rv, base)
+            let q_base = base + 2 + 16 * half
+            for j in 0..16 {
+                out[out_offset + j] = u8_to_i8_f32(rv[q_base + j]) * d
+            }
+        },
+        .Q4(raw) => {
+            let rv = raw.view_of()
+            let block = start / QUANT_BLOCK
+            let half = (start % QUANT_BLOCK) / 16
+            let base = 20 * block
+            let d = half_at(rv, base)
+            let m = half_at(rv, base + 2)
+            let shift = (4 * half).to_u8()
+            for j in 0..16 {
+                let q = (rv[base + 4 + j] >> shift) & 15
+                out[out_offset + j] = q.to_f32() * d + m
+            }
+        },
+        _ => w.values_into(start, 16, mut out, out_offset),
+    }
+}
+
+pub fn row_of(w: Weights, row: u64, width: u64, mut out: [f32]) {
+    if width % TILE_COLS == 0 {
+        let k: u64 = 0
+        while k < width {
+            w.values16_into(row * width + k, mut out, k)
+            k += TILE_COLS
+        }
+    } else {
+        w.values_into(row * width, width, mut out, 0)
+    }
+}
+
+/// Inner micro-kernel: y[rows, o..o+width] += x[r*xs + x_off ..] * w[i*stride + col ..].
+/// Uses portable `std.simd.f32x4` (compiles to NEON / SSE / WASM SIMD128) for 4x16 full tiles.
+priv fn columns_add(
+    x: [f32],
+    x_off: u64,
+    xs: u64,
+    w: [f32],
+    stride: u64,
+    col: u64,
+    rows: u64,
+    inputs: u64,
+    outputs: u64,
+    o: u64,
+    width: u64,
+    mut y: [f32],
+) {
+    let r: u64 = 0
+    while r < rows {
+        let block = std.num.min(rows - r, TILE_ROWS)
+        if block == TILE_ROWS && width == TILE_COLS {
+            let y0 = (r + 0) * outputs + o
+            let y1 = (r + 1) * outputs + o
+            let y2 = (r + 2) * outputs + o
+            let y3 = (r + 3) * outputs + o
+
+            let a00 = std.simd.f32x4.load_slice(y, y0)
+            let a01 = std.simd.f32x4.load_slice(y, y0 + 4)
+            let a02 = std.simd.f32x4.load_slice(y, y0 + 8)
+            let a03 = std.simd.f32x4.load_slice(y, y0 + 12)
+
+            let a10 = std.simd.f32x4.load_slice(y, y1)
+            let a11 = std.simd.f32x4.load_slice(y, y1 + 4)
+            let a12 = std.simd.f32x4.load_slice(y, y1 + 8)
+            let a13 = std.simd.f32x4.load_slice(y, y1 + 12)
+
+            let a20 = std.simd.f32x4.load_slice(y, y2)
+            let a21 = std.simd.f32x4.load_slice(y, y2 + 4)
+            let a22 = std.simd.f32x4.load_slice(y, y2 + 8)
+            let a23 = std.simd.f32x4.load_slice(y, y2 + 12)
+
+            let a30 = std.simd.f32x4.load_slice(y, y3)
+            let a31 = std.simd.f32x4.load_slice(y, y3 + 4)
+            let a32 = std.simd.f32x4.load_slice(y, y3 + 8)
+            let a33 = std.simd.f32x4.load_slice(y, y3 + 12)
+
+            let x0_base = x_off + (r + 0) * xs
+            let x1_base = x_off + (r + 1) * xs
+            let x2_base = x_off + (r + 2) * xs
+            let x3_base = x_off + (r + 3) * xs
+
+            for i in 0..inputs {
+                let wb = i * stride + col
+                let w0 = std.simd.f32x4.load_slice(w, wb)
+                let w1 = std.simd.f32x4.load_slice(w, wb + 4)
+                let w2 = std.simd.f32x4.load_slice(w, wb + 8)
+                let w3 = std.simd.f32x4.load_slice(w, wb + 12)
+
+                let v0 = std.simd.f32x4.splat(x[x0_base + i])
+                a00 = std.simd.f32x4.add(a00, std.simd.f32x4.mul(v0, w0))
+                a01 = std.simd.f32x4.add(a01, std.simd.f32x4.mul(v0, w1))
+                a02 = std.simd.f32x4.add(a02, std.simd.f32x4.mul(v0, w2))
+                a03 = std.simd.f32x4.add(a03, std.simd.f32x4.mul(v0, w3))
+
+                let v1 = std.simd.f32x4.splat(x[x1_base + i])
+                a10 = std.simd.f32x4.add(a10, std.simd.f32x4.mul(v1, w0))
+                a11 = std.simd.f32x4.add(a11, std.simd.f32x4.mul(v1, w1))
+                a12 = std.simd.f32x4.add(a12, std.simd.f32x4.mul(v1, w2))
+                a13 = std.simd.f32x4.add(a13, std.simd.f32x4.mul(v1, w3))
+
+                let v2 = std.simd.f32x4.splat(x[x2_base + i])
+                a20 = std.simd.f32x4.add(a20, std.simd.f32x4.mul(v2, w0))
+                a21 = std.simd.f32x4.add(a21, std.simd.f32x4.mul(v2, w1))
+                a22 = std.simd.f32x4.add(a22, std.simd.f32x4.mul(v2, w2))
+                a23 = std.simd.f32x4.add(a23, std.simd.f32x4.mul(v2, w3))
+
+                let v3 = std.simd.f32x4.splat(x[x3_base + i])
+                a30 = std.simd.f32x4.add(a30, std.simd.f32x4.mul(v3, w0))
+                a31 = std.simd.f32x4.add(a31, std.simd.f32x4.mul(v3, w1))
+                a32 = std.simd.f32x4.add(a32, std.simd.f32x4.mul(v3, w2))
+                a33 = std.simd.f32x4.add(a33, std.simd.f32x4.mul(v3, w3))
+            }
+
+            std.simd.f32x4.store_slice(a00, mut y, y0)
+            std.simd.f32x4.store_slice(a01, mut y, y0 + 4)
+            std.simd.f32x4.store_slice(a02, mut y, y0 + 8)
+            std.simd.f32x4.store_slice(a03, mut y, y0 + 12)
+
+            std.simd.f32x4.store_slice(a10, mut y, y1)
+            std.simd.f32x4.store_slice(a11, mut y, y1 + 4)
+            std.simd.f32x4.store_slice(a12, mut y, y1 + 8)
+            std.simd.f32x4.store_slice(a13, mut y, y1 + 12)
+
+            std.simd.f32x4.store_slice(a20, mut y, y2)
+            std.simd.f32x4.store_slice(a21, mut y, y2 + 4)
+            std.simd.f32x4.store_slice(a22, mut y, y2 + 8)
+            std.simd.f32x4.store_slice(a23, mut y, y2 + 12)
+
+            std.simd.f32x4.store_slice(a30, mut y, y3)
+            std.simd.f32x4.store_slice(a31, mut y, y3 + 4)
+            std.simd.f32x4.store_slice(a32, mut y, y3 + 8)
+            std.simd.f32x4.store_slice(a33, mut y, y3 + 12)
+        } else {
+            for a in 0..block {
+                let xb = x_off + (r + a) * xs
+                let yb = (r + a) * outputs + o
+                for i in 0..inputs {
+                    let xv = x[xb + i]
+                    let wb = i * stride + col
+                    for j in 0..width {
+                        y[yb + j] = y[yb + j] + xv * w[wb + j]
+                    }
+                }
+            }
+        }
+        r += TILE_ROWS
+    }
+}
+
+/// y[y_off..] += x[x_off..] * w[w_off..] for x[rows, inputs] and w[inputs, outputs].
+pub fn accumulate_offset(
+    x: [f32],
+    x_off: u64,
+    w: [f32],
+    w_off: u64,
+    rows: u64,
+    inputs: u64,
+    outputs: u64,
+    mut y: [f32],
+    y_off: u64,
+) {
+    let o: u64 = 0
+    while o < outputs {
+        let width = std.num.min(outputs - o, TILE_COLS)
+        let r: u64 = 0
+        while r < rows {
+            let block = std.num.min(rows - r, TILE_ROWS)
+            if block == TILE_ROWS && width == TILE_COLS {
+                let y0 = y_off + (r + 0) * outputs + o
+                let y1 = y_off + (r + 1) * outputs + o
+                let y2 = y_off + (r + 2) * outputs + o
+                let y3 = y_off + (r + 3) * outputs + o
+
+                let a00 = std.simd.f32x4.load_slice(y, y0)
+                let a01 = std.simd.f32x4.load_slice(y, y0 + 4)
+                let a02 = std.simd.f32x4.load_slice(y, y0 + 8)
+                let a03 = std.simd.f32x4.load_slice(y, y0 + 12)
+
+                let a10 = std.simd.f32x4.load_slice(y, y1)
+                let a11 = std.simd.f32x4.load_slice(y, y1 + 4)
+                let a12 = std.simd.f32x4.load_slice(y, y1 + 8)
+                let a13 = std.simd.f32x4.load_slice(y, y1 + 12)
+
+                let a20 = std.simd.f32x4.load_slice(y, y2)
+                let a21 = std.simd.f32x4.load_slice(y, y2 + 4)
+                let a22 = std.simd.f32x4.load_slice(y, y2 + 8)
+                let a23 = std.simd.f32x4.load_slice(y, y2 + 12)
+
+                let a30 = std.simd.f32x4.load_slice(y, y3)
+                let a31 = std.simd.f32x4.load_slice(y, y3 + 4)
+                let a32 = std.simd.f32x4.load_slice(y, y3 + 8)
+                let a33 = std.simd.f32x4.load_slice(y, y3 + 12)
+
+                let x0_base = x_off + (r + 0) * inputs
+                let x1_base = x_off + (r + 1) * inputs
+                let x2_base = x_off + (r + 2) * inputs
+                let x3_base = x_off + (r + 3) * inputs
+
+                for i in 0..inputs {
+                    let wb = w_off + i * outputs + o
+                    let w0 = std.simd.f32x4.load_slice(w, wb)
+                    let w1 = std.simd.f32x4.load_slice(w, wb + 4)
+                    let w2 = std.simd.f32x4.load_slice(w, wb + 8)
+                    let w3 = std.simd.f32x4.load_slice(w, wb + 12)
+
+                    let v0 = std.simd.f32x4.splat(x[x0_base + i])
+                    a00 = std.simd.f32x4.add(a00, std.simd.f32x4.mul(v0, w0))
+                    a01 = std.simd.f32x4.add(a01, std.simd.f32x4.mul(v0, w1))
+                    a02 = std.simd.f32x4.add(a02, std.simd.f32x4.mul(v0, w2))
+                    a03 = std.simd.f32x4.add(a03, std.simd.f32x4.mul(v0, w3))
+
+                    let v1 = std.simd.f32x4.splat(x[x1_base + i])
+                    a10 = std.simd.f32x4.add(a10, std.simd.f32x4.mul(v1, w0))
+                    a11 = std.simd.f32x4.add(a11, std.simd.f32x4.mul(v1, w1))
+                    a12 = std.simd.f32x4.add(a12, std.simd.f32x4.mul(v1, w2))
+                    a13 = std.simd.f32x4.add(a13, std.simd.f32x4.mul(v1, w3))
+
+                    let v2 = std.simd.f32x4.splat(x[x2_base + i])
+                    a20 = std.simd.f32x4.add(a20, std.simd.f32x4.mul(v2, w0))
+                    a21 = std.simd.f32x4.add(a21, std.simd.f32x4.mul(v2, w1))
+                    a22 = std.simd.f32x4.add(a22, std.simd.f32x4.mul(v2, w2))
+                    a23 = std.simd.f32x4.add(a23, std.simd.f32x4.mul(v2, w3))
+
+                    let v3 = std.simd.f32x4.splat(x[x3_base + i])
+                    a30 = std.simd.f32x4.add(a30, std.simd.f32x4.mul(v3, w0))
+                    a31 = std.simd.f32x4.add(a31, std.simd.f32x4.mul(v3, w1))
+                    a32 = std.simd.f32x4.add(a32, std.simd.f32x4.mul(v3, w2))
+                    a33 = std.simd.f32x4.add(a33, std.simd.f32x4.mul(v3, w3))
+                }
+
+                std.simd.f32x4.store_slice(a00, mut y, y0)
+                std.simd.f32x4.store_slice(a01, mut y, y0 + 4)
+                std.simd.f32x4.store_slice(a02, mut y, y0 + 8)
+                std.simd.f32x4.store_slice(a03, mut y, y0 + 12)
+
+                std.simd.f32x4.store_slice(a10, mut y, y1)
+                std.simd.f32x4.store_slice(a11, mut y, y1 + 4)
+                std.simd.f32x4.store_slice(a12, mut y, y1 + 8)
+                std.simd.f32x4.store_slice(a13, mut y, y1 + 12)
+
+                std.simd.f32x4.store_slice(a20, mut y, y2)
+                std.simd.f32x4.store_slice(a21, mut y, y2 + 4)
+                std.simd.f32x4.store_slice(a22, mut y, y2 + 8)
+                std.simd.f32x4.store_slice(a23, mut y, y2 + 12)
+
+                std.simd.f32x4.store_slice(a30, mut y, y3)
+                std.simd.f32x4.store_slice(a31, mut y, y3 + 4)
+                std.simd.f32x4.store_slice(a32, mut y, y3 + 8)
+                std.simd.f32x4.store_slice(a33, mut y, y3 + 12)
+            } else {
+                for a in 0..block {
+                    let xb = x_off + (r + a) * inputs
+                    let yb = y_off + (r + a) * outputs + o
+                    for i in 0..inputs {
+                        let xv = x[xb + i]
+                        let wb = w_off + i * outputs + o
+                        for j in 0..width {
+                            y[yb + j] = y[yb + j] + xv * w[wb + j]
+                        }
+                    }
+                }
+            }
+            r += TILE_ROWS
+        }
+        o += TILE_COLS
+    }
+}
+
+pub fn accumulate(x: [f32], w: [f32], rows: u64, inputs: u64, outputs: u64, mut y: [f32]) {
+    accumulate_offset(x, 0, w, 0, rows, inputs, outputs, mut y, 0)
+}
+
+pub fn repeated_bias(bias: [f32], rows: u64, outputs: u64) -> Vec<f32> {
+    let y: Vec<f32> = Vec.with_capacity(rows * outputs)
+    for _ in 0..rows {
+        for j in 0..outputs {
+            y.push(bias[j])
+        }
+    }
+    y
+}
+
+/// x[rows, inputs] * w[outputs, inputs]^T + bias (identical input-order summation across F32/F16/Q8/Q4).
+pub fn linear_rows(x: [f32], w: Weights, bias: [f32], rows: u64, inputs: u64, outputs: u64) -> Vec<f32> {
+    let y = repeated_bias(bias, rows, outputs)
+    let span = std.num.min(TILE_SPAN, inputs)
+    let tile = Vec.filled<f32>(span * TILE_COLS, 0.0)
+    let lines = Vec.filled<f32>(TILE_COLS * span, 0.0)
+
+    let o: u64 = 0
+    while o < outputs {
+        let width = std.num.min(outputs - o, TILE_COLS)
+        let i0: u64 = 0
+        while i0 < inputs {
+            let n = std.num.min(inputs - i0, span)
+            for j in 0..width {
+                let start = (o + j) * inputs + i0
+                let dst_off = j * span
+                if start % TILE_COLS == 0 && n % TILE_COLS == 0 {
+                    let k: u64 = 0
+                    while k < n {
+                        w.values16_into(start + k, mut lines.view_of_mut(), dst_off + k)
+                        k += TILE_COLS
+                    }
+                } else {
+                    w.values_into(start, n, mut lines.view_of_mut(), dst_off)
+                }
+            }
+            for j in 0..width {
+                for i in 0..n {
+                    tile[i * TILE_COLS + j] = lines[j * span + i]
+                }
+            }
+            columns_add(x, i0, inputs, tile.view_of(), TILE_COLS, 0, rows, n, outputs, o, width, mut y.view_of_mut())
+            i0 += n
+        }
+        o += TILE_COLS
+    }
+    y
+}

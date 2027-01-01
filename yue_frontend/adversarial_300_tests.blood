@@ -1,0 +1,84 @@
+// 320-sentence adversarial HK Cantonese + English + Simplified test suite in Blood.
+namespace yue_frontend
+
+priv fn assert_valid_pica_tags(tagged: str, expect_plain: bool) {
+    if expect_plain {
+        assert !tagged.contains("<|phon_start|>")
+        assert !tagged.contains("<|phon_end|>")
+        return
+    }
+    let pos: u64 = 0
+    while pos < tagged.len() {
+        let start = try { tagged.find_from("<|phon_start|>", pos)? } catch {
+            NotFound {} => break,
+        }
+        let body_start = start + 14
+        let end = try { tagged.find_from("<|phon_end|>", body_start)? } catch {
+            NotFound {} => {
+                assert false
+                return
+            },
+        }
+        let body: view str = tagged[body_start..end]
+        assert !body.trim().is_empty()
+        for tok in body.to_owned().split(" ") {
+            if tok.is_empty() { continue }
+            let t_pos = try { tok.find("<|t")? } catch {
+                NotFound {} => { assert false; return },
+            }
+            let tone_part: view str = tok[t_pos..tok.len()]
+            assert tone_part.len() == 6 && tone_part.ends_with("|>")
+            let tone_b = tone_part.byte(3)
+            assert tone_b >= '1' && tone_b <= '6'
+            let syl_body: view str = tok[0..t_pos]
+            let tone_s: view str = tone_part[3..4]
+            let reconstructed = "$syl_body$tone_s"
+            assert parse_jyutping(reconstructed).is_some()
+        }
+        pos = end + 12
+    }
+    let tail: view str = tagged[pos..tagged.len()]
+    assert !tail.contains("<|phon_end|>")
+}
+
+test "adversarial 320 sentences zero panics zero unk both policies" {
+    provide { std.sys.Host } {
+        let fe = load_test_frontend()?
+        let fixture_path = if std.sys.Fs.exists("tests/fixtures/adversarial_320.txt") ?? false {
+            "tests/fixtures/adversarial_320.txt"
+        } else {
+            "../tests/fixtures/adversarial_320.txt"
+        }
+        let raw = std.sys.Fs.read_text(fixture_path)?
+        let lines = raw.lines()
+        let sentences: Vec<str> = []
+        let uniq: Set<str> = Set.new()
+        for ln in lines {
+            if !ln.is_empty() {
+                assert uniq.insert(ln.clone())
+                sentences.push(ln.clone())
+            }
+        }
+        assert sentences.len() >= 300
+
+        let policies: [ClosurePolicy; 2] = [.SplitClosures, .AtomicUnclamped]
+        for s in sentences {
+            for p_idx in 0..2 {
+                let policy = policies[p_idx]
+                let out = fe.process(s, policy)?
+                assert !out.symbols.contains("<unk>")
+                assert !out.symbols.contains("#1")
+                assert !out.symbols.contains("#2")
+                validate_sequence(out.ids.view_of(), out.tones.view_of(), policy, ValidationOptions {})?
+                if policy is .AtomicUnclamped {
+                    assert !out.symbols.contains("p_cl")
+                    assert !out.symbols.contains("t_cl")
+                    assert !out.symbols.contains("k_cl")
+                }
+                assert_valid_pica_tags(out.pica_tagged_plain, true)
+                assert_valid_pica_tags(out.pica_tagged_selective, false)
+                assert_valid_pica_tags(out.pica_tagged_all_multi, false)
+            }
+        }
+    }
+}

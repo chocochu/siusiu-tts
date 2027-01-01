@@ -1,0 +1,385 @@
+// Comprehensive native Blood tests for `yue_frontend` (symbols, TN, lexicon, English, Pica tags,
+// WASM exports, and all 320 adversarial HK Cantonese / English / Simplified utterances).
+namespace yue_frontend
+
+priv fn load_test_frontend() -> YueFrontend needs { std.sys.Fs } fails { std.sys.IoError, LexiconError } {
+    let dir = if std.sys.Fs.exists("yue_frontend/data/yue_lexicon.bin.zlib") ?? false {
+        "yue_frontend/data"
+    } else {
+        "data"
+    }
+    let yue_bytes = std.sys.Fs.read(std.path.join(dir, "yue_lexicon.bin.zlib"))?
+    let cmu_bytes = std.sys.Fs.read(std.path.join(dir, "en_cmudict.bin.zlib"))?
+    YueFrontend.from_zlib(yue_bytes.view_of(), cmu_bytes.view_of())?
+}
+
+test "exact 136 unique symbols and masks" {
+    assert SYMBOL_COUNT == 136
+    assert PITCH_VALUES == 9
+    let uniq: Set<str> = Set.new()
+    for i in 0..SYMBOL_COUNT {
+        assert uniq.insert(SYMBOLS[i].clone())
+    }
+    assert uniq.len() == 136
+    assert YUE_CHECKED_FINALS.len() == 21
+    assert YUE_CHECKED_CLOSURES.len() == 3
+    assert YUE_VOWELS_SPLIT_CLOSURES.len() == 77
+    assert YUE_VOWELS_ATOMIC_UNCLAMPED.len() == 56
+    assert symbol_str(255) == .None
+
+    for c_idx in 0..3 {
+        let cl = YUE_CHECKED_CLOSURES[c_idx]
+        for v_idx in 0..77 {
+            assert YUE_VOWELS_SPLIT_CLOSURES[v_idx] != cl
+        }
+        for v_idx in 0..56 {
+            assert YUE_VOWELS_ATOMIC_UNCLAMPED[v_idx] != cl
+        }
+    }
+}
+
+test "changed tone checked syllables, syllabic nasals, and hm/hng" {
+    let cases: [(str, Option<str>, str, Option<u8>, u8); 16] = [
+        ("baak6", .Some("b"), "aak", .Some(SYM_K_CL), 6),
+        ("gaap2", .Some("g"), "aap", .Some(SYM_P_CL), 2),
+        ("dip2", .Some("d"), "ip", .Some(SYM_P_CL), 2),
+        ("hap2", .Some("h"), "ap", .Some(SYM_P_CL), 2),
+        ("zoek2", .Some("z"), "oek", .Some(SYM_K_CL), 2),
+        ("zoet1", .Some("z"), "oet", .Some(SYM_T_CL), 1),
+        ("gup1", .Some("g"), "up", .Some(SYM_P_CL), 1),
+        ("bum1", .Some("b"), "um", .None, 1),
+        ("a3", .None, "a", .None, 3),
+        ("m4", .None, "m_syl", .None, 4),
+        ("ng5", .None, "ng_syl", .None, 5),
+        ("hm6", .Some("h"), "m_syl", .None, 6),
+        ("hng6", .Some("h"), "ng_syl", .None, 6),
+        ("gwok3", .Some("gw"), "ok", .Some(SYM_K_CL), 3),
+        ("kwong3", .Some("kw"), "ong", .None, 3),
+        ("ngo5", .Some("ng"), "o", .None, 5),
+    ]
+    for i in 0..16 {
+        let c = cases[i]
+        let .Some(p) = parse_jyutping(c.0) else {
+            assert false
+            return
+        }
+        let got_ini: Option<str> = match p.initial {
+            .Some(id) => symbol_str(id),
+            .None => .None,
+        }
+        assert got_ini == c.1
+        assert symbol_str(p.final_id) == .Some(c.2.clone())
+        assert p.closure == c.3
+        assert p.tone == c.4
+    }
+}
+
+test "rejects non-ascii and internal names without panic" {
+    let bad: [str; 17] = [
+        "廣2", "係1", "é1", "ü1", "g廣2", "ａ1", "m_syl4", "ng_syl5", "bm_syl4", "hm_syl6",
+        "zop1", "iks1", "", "1", "a7", "a0", "aa",
+    ]
+    for i in 0..17 {
+        assert parse_jyutping(bad[i]) == .None
+    }
+}
+
+test "strict english phone parsing" {
+    assert parse_english_phone("AA1").is_some()
+    assert parse_english_phone("IY0").is_some()
+    assert parse_english_phone("EH2").is_some()
+    assert parse_english_phone("P").is_some()
+    assert parse_english_phone("AA") == .None
+    assert parse_english_phone("P0") == .None
+    assert parse_english_phone("B1") == .None
+    assert parse_english_phone("廣") == .None
+}
+
+test "all 62 finals accept tones 1 to 6" {
+    let checked_count: u64 = 0
+    let f_id = YUE_FINAL_START
+    while f_id <= YUE_FINAL_END {
+        let sym = SYMBOLS[f_id.to_u64()]
+        let ext = match sym {
+            "m_syl" => "m",
+            "ng_syl" => "ng",
+            _ => sym,
+        }
+        let t: u8 = 1
+        while t <= 6 {
+            let jp = "$ext$t"
+            let .Some(parsed) = parse_jyutping(jp) else {
+                assert false
+                return
+            }
+            assert parsed.final_id == f_id
+            assert parsed.tone == t
+            checked_count += 1
+            t += 1
+        }
+        f_id += 1
+    }
+    assert checked_count == 372
+}
+
+test "sequence validation catches orphan closures, internal edges, and unk" {
+    // Orphan closure
+    let orphan_ids: Vec<u8> = [SYM_BOS, SYM_P_CL, SYM_EOS]
+    let orphan_tones: Vec<u8> = [0, 0, 0]
+    let r1 = try validate_sequence(orphan_ids.view_of(), orphan_tones.view_of(), .SplitClosures, ValidationOptions {})
+    assert r1.is_err()
+
+    // Mismatched closure after open final `aa`
+    let .Some(aa_id) = symbol_id("aa") else { assert false; return }
+    let bad_cl_ids: Vec<u8> = [SYM_BOS, aa_id, SYM_P_CL, SYM_EOS]
+    let bad_cl_tones: Vec<u8> = [0, 1, 0, 0]
+    let r2 = try validate_sequence(bad_cl_ids.view_of(), bad_cl_tones.view_of(), .SplitClosures, ValidationOptions {})
+    assert r2.is_err()
+
+    // <unk> forbidden under v1
+    let unk_ids: Vec<u8> = [SYM_BOS, SYM_UNK, SYM_EOS]
+    let unk_tones: Vec<u8> = [0, 0, 0]
+    let r3 = try validate_sequence(unk_ids.view_of(), unk_tones.view_of(), .SplitClosures, ValidationOptions {})
+    assert r3.is_err()
+
+    // Internal <bos> forbidden
+    let edge_ids: Vec<u8> = [SYM_BOS, aa_id, SYM_BOS, SYM_EOS]
+    let edge_tones: Vec<u8> = [0, 1, 0, 0]
+    let r4 = try validate_sequence(edge_ids.view_of(), edge_tones.view_of(), .SplitClosures, ValidationOptions {})
+    assert r4.is_err()
+}
+
+test "hk text normalization and ellipsis safety" {
+    assert normalize_unicode_and_punct("好正…真係⋯係咪...") == "好正…真係…係咪…"
+    assert normalize_text("HK$$120.50") == "港幣一百二十蚊半"
+    assert normalize_text("$$2") == "兩蚊"
+    assert normalize_text("$$0.50") == "五毫"
+    assert normalize_text("$$0.05") == "五仙"
+    assert normalize_text("2026-12-30") == "二零二六年十二月三十日"
+    assert normalize_text("3:30") == "三點半"
+    assert normalize_text("2:05") == "兩點零五分"
+    assert normalize_text("3:30pm") == "下午三點半"
+    assert normalize_text("9am") == "上午九點"
+    assert normalize_text("12.5%") == "百分之十二點五"
+    assert normalize_text("-5°C") == "負五度"
+    assert normalize_text("2個蘋果同2隻貓") == "兩個蘋果同兩隻貓"
+    assert normalize_text("5G同5g") == "五 G 同五克"
+    assert normalize_text("24kHz") == "二十四千赫"
+    assert normalize_text("2345-6789") == "二三四五 六七八九"
+    assert normalize_text("968號巴士") == "九六八號巴士"
+}
+
+test "golden hk readings, simplified parity, and code-switching" {
+    provide { std.sys.Host } {
+        let fe = load_test_frontend()?
+
+        // 1. Simplified <-> Traditional parity without OpenCC
+        let pairs: [(str, str); 12] = [
+            ("电话", "電話"),
+            ("音乐", "音樂"),
+            ("银行", "銀行"),
+            ("白鸽", "白鴿"),
+            ("广东话", "廣東話"),
+            ("一只白鸽", "一隻白鴿"),
+            ("两只蝴蝶", "兩隻蝴蝶"),
+            ("里面好复杂", "裡面好複雜"),
+            ("干炒牛河", "乾炒牛河"),
+            ("公仔面同牛肉面", "公仔麵同牛肉麵"),
+            ("写字台上面", "寫字檯上面"),
+            ("我好钟意听音乐", "我好鍾意聽音樂"),
+        ]
+        for i in 0..12 {
+            let a = fe.process(pairs[i].0, .SplitClosures)?
+            let b = fe.process(pairs[i].1, .SplitClosures)?
+            assert a.jyutping == b.jyutping
+            assert a.ids == b.ids
+            assert a.tones == b.tones
+        }
+
+        // 2. Tone-2 checked syllables & all 3 closures
+        let checked = fe.process("白鴿蝴蝶搭𨋢食紙盒", .SplitClosures)?
+        let expected_jp: Vec<str> = ["baak6", "gaap2", "wu4", "dip2", "daap3", "lip1", "sik6", "zi2", "hap2"]
+        assert checked.jyutping == expected_jp
+        assert checked.symbols.contains("k_cl")
+        assert checked.symbols.contains("p_cl")
+        let checked_t = fe.process("蛋撻喺月台", .SplitClosures)?
+        assert checked_t.symbols.contains("t_cl")
+
+        // 3. Atomic policy emits zero closures
+        let atomic = fe.process("白鴿蝴蝶搭𨋢蛋撻", .AtomicUnclamped)?
+        assert !atomic.symbols.contains("p_cl")
+        assert !atomic.symbols.contains("t_cl")
+        assert !atomic.symbols.contains("k_cl")
+
+        // 4. Lowercase `it` vs uppercase `IT` + multi-word English weak-form de-stressing
+        let lower_it = fe.process("check it out", .SplitClosures)?
+        let upper_it = fe.process("ask IT support", .SplitClosures)?
+        assert lower_it.spans[1].text == "it"
+        let exp_lower: Vec<str> = ["en_IH", "en_T"]
+        assert lower_it.spans[1].readings == exp_lower
+        assert upper_it.spans[1].text == "IT"
+        let exp_upper: Vec<str> = ["en_AY:7", "en_T", "en_IY:7"]
+        assert upper_it.spans[1].readings == exp_upper
+
+        let walk_en = fe.process("We would like to go for a walk and talk with you.", .SplitClosures)?
+        // Weak function words de-stressed (`0`), content words (`like`/`go`/`walk`/`talk`) keep primary stress (`7`).
+        let exp_we: Vec<str> = ["en_W", "en_IY"]
+        let exp_like: Vec<str> = ["en_L", "en_AY:7", "en_K"]
+        let exp_you: Vec<str> = ["en_Y", "en_UW"]
+        assert walk_en.spans[0].readings == exp_we
+        assert walk_en.spans[2].readings == exp_like
+        assert walk_en.spans[11].readings == exp_you
+
+        // Sparse tagging tags overrides + Plane-2, leaving non-override high-ambiguity polyphones untagged.
+        let sp_test = fe.process("好正搭𨋢去行街", .SplitClosures)?
+        assert sp_test.pica_tagged_sparse.contains("lip<|t1|>")
+        assert sp_test.pica_tagged_sparse.contains("zeng<|t3|>")
+        assert !sp_test.pica_tagged_sparse.contains("heoi<|t3|>")
+
+        // 5. HK Traditional `晒` preserved, demonstrative `呢` vs particle `呢`
+        let saai = fe.process("唔該晒，夠晒飽！", .SplitClosures)?
+        assert saai.normalized_text.contains("晒")
+        assert !saai.normalized_text.contains("曬")
+
+        let ne_res = fe.process("呢包茶葉好香，你呢？", .SplitClosures)?
+        assert ne_res.jyutping[0] == "ni1"
+        assert ne_res.jyutping[ne_res.jyutping.len() - 1] == "ne1"
+
+        // 6. Plane-2 `𠮶` and `嗰` parity + productive patterns
+        let g1 = fe.process("𠮶個人喺度", .SplitClosures)?
+        let g2 = fe.process("嗰個人喺度", .SplitClosures)?
+        assert g1.jyutping == g2.jyutping
+        let pat = fe.process("年卅晚紅紅哋阿陳", .SplitClosures)?
+        let exp_pat: Vec<str> = ["nin4", "saa1", "aa3", "maan5", "hung4", "hung2", "dei2", "aa3", "can4"]
+        assert pat.jyutping == exp_pat
+
+        // 7. Unpronounceable inputs fail cleanly
+        let bad_inputs: [str; 6] = ["", "   ", "。。。", "...", "！？，—…", "😀🎉🔥"]
+        for i in 0..6 {
+            let res = try fe.process(bad_inputs[i], .SplitClosures)
+            assert res.is_err()
+        }
+    }
+}
+
+test "alphanumeric model codes and 24/7 text normalization" {
+    assert normalize_text("Colab 用 A100") == "Colab 用 A 一零零"
+    assert normalize_text("H100") == "H 一零零"
+    assert normalize_text("G4") == "G 四"
+    assert normalize_text("L4") == "L 四"
+    assert normalize_text("T4") == "T 四"
+    assert normalize_text("MP3") == "MP 三"
+    assert normalize_text("Q8") == "Q 八"
+    assert normalize_text("bf16") == "bf 一六"
+    assert normalize_text("Qwen2.5") == "Qwen 二點五"
+    assert normalize_text("H2O") == "H 二 O"
+
+    assert normalize_text("間便利店 24/7 營業") == "間便利店 二十四七 營業"
+    assert !normalize_text("24/7").contains("slash")
+
+    // DD/MM/YYYY dates handled BEFORE 24/7 and fractions (never emit `slash`)
+    assert normalize_text("24/7/2026") == "二零二六年七月二十四日"
+    assert !normalize_text("24/7/2026").contains("slash")
+    assert normalize_text("喺 24/7/2026 開會") == "喺 二零二六年七月二十四日 開會"
+    assert normalize_text("01/05/2026") == "二零二六年五月一日"
+    assert normalize_text("5/12/2026") == "二零二六年十二月五日"
+    assert normalize_text("24-7-2026") == "二零二六年七月二十四日"
+    assert normalize_text("2026/01/15") == "二零二六年一月十五日"
+
+    // Multi-part dotted version numbers (no stray `.三`)
+    assert normalize_text("v1.2.3") == "v 一點二點三"
+    assert normalize_text("1.2.3") == "一點二點三"
+    assert normalize_text("升級去 v1.2.3。") == "升級去 v 一點二點三."
+    assert normalize_text("v0.0.26") == "v 零點零點二六"
+    assert normalize_text("1.2.3.4") == "一點二點三點四"
+    assert !normalize_text("v1.2.3").contains(".")
+
+    // Ensure existing TN rules remain intact
+    assert normalize_text("5G同5g") == "五 G 同五克"
+    assert normalize_text("24kHz同16kHz") == "二十四千赫同十六千赫"
+    assert normalize_text("2026-12-30") == "二零二六年十二月三十日"
+    assert normalize_text("2026/01/15") == "二零二六年一月十五日"
+    assert normalize_text("$$1,280.00") == "一千二百八十蚊"
+    assert normalize_text("HK$$1,280.00") == "港幣一千二百八十蚊"
+    assert normalize_text("2:05") == "兩點零五分"
+    assert normalize_text("1/3同3/4") == "三分之一同四分之三"
+}
+
+test "plane-2 hanzi tagging and code tokenization" {
+    provide { std.sys.Host } {
+        let fe = load_test_frontend()?
+
+        let lift = fe.process("搭𨋢", .SplitClosures)?
+        assert lift.pica_tagged_plain == "搭𨋢"
+        assert !lift.pica_tagged_plain.contains("<|phon_start|>")
+        assert lift.pica_tagged_selective == "搭<|phon_start|>lip<|t1|><|phon_end|>"
+        assert !lift.pica_tagged_all_multi.contains("𨋢")
+        assert lift.pica_tagged_all_multi.contains("lip<|t1|>")
+
+        let chew = fe.process("𡁻緊", .SplitClosures)?
+        assert chew.pica_tagged_plain == "𡁻緊"
+        assert chew.pica_tagged_selective == "<|phon_start|>ziu<|t6|><|phon_end|>緊"
+        assert !chew.pica_tagged_all_multi.contains("𡁻")
+        assert chew.pica_tagged_all_multi.contains("ziu<|t6|>")
+
+        let slam = fe.process("𢱕落", .SplitClosures)?
+        assert slam.pica_tagged_plain == "𢱕落"
+        assert !slam.pica_tagged_selective.contains("𢱕")
+        assert slam.pica_tagged_selective.contains("dap<|t6|>")
+        assert !slam.pica_tagged_all_multi.contains("𢱕")
+        assert slam.pica_tagged_all_multi.contains("dap<|t6|>")
+
+        let p2_sent = fe.process("𠮶個𡃁仔喺度搭𨋢，仲𥄫住隻白鴿添。", .SplitClosures)?
+        assert !p2_sent.pica_tagged_selective.contains("𡃁")
+        assert !p2_sent.pica_tagged_selective.contains("𨋢")
+        assert !p2_sent.pica_tagged_selective.contains("𥄫")
+        assert !p2_sent.pica_tagged_all_multi.contains("𡃁")
+        assert !p2_sent.pica_tagged_all_multi.contains("𨋢")
+        assert !p2_sent.pica_tagged_all_multi.contains("𥄫")
+
+        let a100 = fe.process("我喺 Colab 用 A100 跑咗三個鐘 training", .SplitClosures)?
+        assert a100.normalized_text.contains("A 一零零")
+        assert !a100.normalized_text.contains("A一百")
+        assert !a100.symbols.contains("<unk>")
+
+        let open247 = fe.process("間便利店 24/7 營業", .SplitClosures)?
+        assert open247.normalized_text.contains("二十四七")
+        assert !open247.normalized_text.contains("slash")
+        assert !open247.symbols.contains("<unk>")
+
+        let date_and_ver = fe.process("活動喺 24/7/2026 舉行，升級去 v1.2.3！", .SplitClosures)?
+        assert date_and_ver.normalized_text.contains("二零二六年七月二十四日")
+        assert !date_and_ver.normalized_text.contains("slash")
+        assert date_and_ver.normalized_text.contains("v 一點二點三")
+        assert !date_and_ver.normalized_text.contains(".三")
+        assert !date_and_ver.symbols.contains("<unk>")
+    }
+}
+
+test "english curly apostrophes, initial article A, and US acronym" {
+    provide { std.sys.Host } {
+        let fe = load_test_frontend()?
+
+        // 1. Curly apostrophes stay intact as contractions (`I'm`, `it's`), never splitting into `I`, `m`, `it`, `s`.
+        let curly = fe.process("I’m sure it’s ready.", .SplitClosures)?
+        assert curly.spans.len() == 4
+        assert curly.spans[0].text == "I'm"
+        assert curly.spans[2].text == "it's"
+
+        // 2. Clause-initial `A friend` uses unstressed `en_AH`, while `Grade A` keeps letter `en_EY:7`.
+        let art = fe.process("A friend told me about Grade A.", .SplitClosures)?
+        assert art.spans[0].text == "A"
+        assert art.spans[0].readings == ["en_AH"]
+        let last_span = art.spans[art.spans.len() - 1]
+        assert last_span.text == "A"
+        assert last_span.readings == ["en_EY:7"]
+
+        // 3. All-caps `US` spells U-S, while lowercase `us` stays the pronoun.
+        let us_acr = fe.process("US team can join us.", .SplitClosures)?
+        assert us_acr.spans[0].text == "US"
+        assert us_acr.spans[0].readings == ["en_Y", "en_UW:7", "en_EH:7", "en_S"]
+        let us_pro = us_acr.spans[us_acr.spans.len() - 1]
+        assert us_pro.text == "us"
+        assert us_pro.readings == ["en_AH", "en_S"]
+    }
+}
