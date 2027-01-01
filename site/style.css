@@ -1,7 +1,7 @@
 :root { --yellow: #ffd02f; --ink: #1d1a16; --dim: #66625c; --line: #e3e2e0 }
 * { box-sizing: border-box }
 body { margin: 0; color: var(--ink); background: white; font: 16px/1.5 system-ui, sans-serif }
-main { max-width: 780px; padding: 36px 24px; margin: auto }
+main { max-width: 1080px; padding: 36px 24px; margin: auto }
 header, .row, button, .brand, a { display: flex; align-items: center; gap: 10px }
 header, .row { justify-content: space-between }
 .brand { font-weight: 700; letter-spacing: -.04em; font-size: 19px }
@@ -35,19 +35,17 @@ svg { flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-
 #result[hidden] { display: none }
 audio { width: 100%; height: 44px; margin-top: 14px; display: block }
 #status { margin: 14px 2px 0; color: #b3261e }
-#compare { margin-top: 72px }
+#compare, #training { margin-top: 72px }
 h2 { margin: 0 0 8px; font-size: clamp(24px, 4vw, 30px); line-height: 1.2; letter-spacing: -.03em }
 h3 { margin: 40px 0 4px; font-size: 19px; line-height: 1.3; letter-spacing: -.02em }
 table { width: 100%; margin-top: 24px; border-collapse: collapse }
 th { text-align: left; font-weight: 600; font-size: 14px }
-thead th { vertical-align: bottom; padding: 0 0 12px 12px }
+thead th { vertical-align: bottom; padding: 0 0 12px 10px }
 thead th:first-child, tbody th { padding-left: 0 }
-thead th + th { width: 122px }
-#ours thead th + th { width: 104px }
-#ours td, #ours thead th + th { padding-left: 8px }
+thead th + th { width: clamp(104px, 13vw, 136px) }
 small { display: block; color: var(--dim); font-size: 14px; font-weight: 400 }
 tbody th, td { border-top: 1px solid var(--line); padding-block: 16px }
-td { padding-left: 12px }
+td { padding-left: 10px }
 tbody th span { display: block; margin-top: 2px; font-size: 17px; font-weight: 500; text-wrap: pretty }
 .clip { width: 100%; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; min-height: 48px;
   padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: white; text-align: left }
@@ -61,14 +59,16 @@ tbody th span { display: block; margin-top: 2px; font-size: 17px; font-weight: 5
 .note, #compare-status { margin-top: 12px; color: var(--dim); font-size: 14px }
 #compare-status { color: #b3261e }
 #compare-status:empty { display: none }
-#compare p a { display: inline; font-size: inherit; font-weight: 500; color: inherit; text-decoration: underline }
+#training p { max-width: 720px }
+#training p + p { margin-top: 12px }
+#compare p a, #training a { display: inline; font-size: inherit; font-weight: 500; color: inherit; text-decoration: underline }
 footer { margin-top: 56px; text-align: center }
 footer a { display: inline; font-size: inherit; font-weight: 500; color: inherit; text-decoration: underline }
 @media (max-width: 720px) {
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 12px 8px; padding: 18px 0 }
   tbody th { grid-column: 1 / -1 }
-  tbody th, td, #ours td { padding: 0; border: none }
+  tbody th, td { padding: 0; border: none }
   tbody tr { border-top: 1px solid var(--line) }
   .clip b { display: block }
 }

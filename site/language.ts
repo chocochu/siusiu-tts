@@ -22,6 +22,11 @@ const cantonese: Record<string, string> = {
   "Cantonese into English": "廣東話轉英文",
   "The sentences and Pica’s recordings are from": "句子同 Pica 嘅錄音嚟自",
   ", in a different speaker’s voice.": "，Pica 用嘅係另一把聲。",
+  "How we trained siusiu": "siusiu 係點訓練出嚟",
+  "We designed one female and one male voice with AI, then had Pica read thousands of sentences in each. After removing misread clips, we trained siusiu on the remaining 16 hours of speech. No human voice recordings went into training.":
+    "我哋用 AI 設計咗一把女聲同一把男聲，再叫 Pica 用每把聲讀幾千句。剔走讀錯嘅錄音之後，就用剩低嗰 16 個鐘嘅語音訓練 siusiu。訓練冇用過真人錄音。",
+  "Thank you to the projects siusiu builds on:": "多謝呢幾個項目，siusiu 係喺佢哋嘅基礎上整出嚟：",
+  "Training details and full credits": "訓練詳情同完整鳴謝",
   "In the same voice": "同一把聲",
   "These are from our own test set. Pica uses the two voices siusiu learned. It also got pronunciation hints for some characters.":
     "呢幾句嚟自我哋自己嘅測試集，Pica 用返 siusiu 學嘅兩把聲。Pica 仲有部分字加咗讀音提示。",

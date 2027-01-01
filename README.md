@@ -78,8 +78,26 @@ Open [127.0.0.1:8000](http://127.0.0.1:8000/). The browser synthesizes speech in
 - Listen back to names, telephone numbers, floor labels and mixed time formats. For example, spelling out a number digit by digit can prevent it being read as a single quantity.
 - The JavaScript wrapper scales down the entire utterance if the waveform peak exceeds 0.99. Direct float PCM callers should check peaks before converting to an integer format.
 
-## Voices and credits
+## How we trained the voices
 
-The voices are synthetic. `M-nano` and `M-micro` share one speaker but were trained separately. We generated speaker seeds with [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and used [Koelony Pica](https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview) to produce Cantonese references and training speech. The original runs did not record the exact upstream weight revisions. Pica's model card does not list all of its fine-tuning data.
+siusiu learned from recordings made by a much larger model, a process called distillation. No human voice recordings went into training.
+
+1. **Design two voices.** [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) generated one male and one female speaker.
+2. **Write the script.** We combined sentences from [Common Voice](https://commonvoice.mozilla.org/) and [HKCanCor](https://github.com/fcbond/hkcancor) with our own Cantonese, English and mixed prompts.
+3. **Record the teacher.** [Pica](https://github.com/koelony/koel-tts-pica), a 4.54 GB Cantonese model, read the script in both voices.
+4. **Filter the recordings.** We used [Koelony's Cantonese speech recognizer](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK) to drop misread clips, along with any that drifted from the intended voice. This left 9.8 hours of male speech and 6.2 hours of female speech.
+5. **Train the small models.** [Montreal Forced Aligner](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner) matched each sound to its place in the audio. Each model then trained for 80,000 steps and was compressed to 8-bit weights. `M-nano` trained on the male voice alone. `F-micro` and `M-micro` come from one model trained on both voices.
+
+The original runs did not record the exact versions of the Qwen and Pica weights. Pica's model card does not list all of its fine-tuning data.
+
+## Credits
+
+siusiu builds on the work of these projects:
+
+- [chibi-tts](https://github.com/simulacra-inc/chibi-tts) by Sakasegawa and simulacra-inc, for the small speech model, vocoder and model file format, and [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime), for the inference engine we ported to Blood.
+- [mili-tts](https://github.com/kevinzhow/mili-tts) and [chibi_tts_flutter](https://github.com/kevinzhow/chibi_tts_flutter) by Kevin Zhou, for bringing that design to Mandarin and for the reference runtime.
+- [tiny-voca](https://github.com/n4ze3m/tiny-voca) by Muhammed Nazeem, the codebase chibi-tts began from.
+- [Pica](https://github.com/koelony/koel-tts-pica) by Koelony, our teacher model.
+- [Rime Cantonese](https://github.com/rime/rime-cantonese) by CanCLID and [CMUdict](https://github.com/cmusphinx/cmudict), for the pronunciation dictionaries.
 
 The project code and weights use [Apache 2.0](LICENSE). The compiled dictionaries include [Rime Cantonese](https://github.com/rime/rime-cantonese) under CC BY 4.0 and [CMUdict](src/frontend/data/CMUDICT_LICENSE.txt) under BSD-2-Clause. Keep the [third-party notices](NOTICE), license and CMUdict terms with redistributed runtimes.

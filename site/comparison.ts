@@ -14,8 +14,11 @@ const ours: Rows = [
   ["demo", "Cantonese into English", "佢對呢個項目好上心，she caught two subtle bugs before the demo。"],
   ["ramen", "English into Cantonese", "If you're free after work tonight，不如一齊去銅鑼灣食拉麵啦。"],
 ];
-const female: Models = [["siusiu-F-micro", "F-micro", "2.6 MB"]];
-const male: Models = [["siusiu-M-micro", "M-micro", "2.6 MB"], ["siusiu-M-nano", "M-nano", "1.4 MB"]];
+const siusiu: Models = [
+  ["siusiu-F-micro", "F-micro", "2.6 MB"],
+  ["siusiu-M-micro", "M-micro", "2.6 MB"],
+  ["siusiu-M-nano", "M-nano", "1.4 MB"],
+];
 const clips = import.meta.glob<string>("./audio/*.mp3", { eager: true, query: "?url", import: "default" });
 
 const section = document.querySelector<HTMLElement>("#compare")!;
@@ -89,8 +92,8 @@ function fill(selector: string, models: Models, rows: Rows) {
   }));
 }
 // Koelony's published clips use one speaker. Ours use the voices that siusiu learned.
-fill("#koelony", [["pica", "Pica", "4.54 GB"], ...female, ...male], koelony);
-fill("#ours", [["pica-F", "Pica F", "4.54 GB"], ...female, ["pica-M", "Pica M", "4.54 GB"], ...male], ours);
+fill("#koelony", [["pica", "Pica", "4.54 GB"], ...siusiu], koelony);
+fill("#ours", [["pica-F", "Pica F", "4.54 GB"], ["pica-M", "Pica M", "4.54 GB"], ...siusiu], ours);
 
 function progress() {
   current?.style.setProperty("--played", String(player.currentTime / player.duration || 0));
