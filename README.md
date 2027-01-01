@@ -2,14 +2,16 @@
 
 # siusiu-tts
 
-Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser, Bun or Node.js. The two models, WebAssembly modules and dictionaries total **5.28 MiB**.
+Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser, Bun or Node.js.
+
+The two Q8 model files total **3.79 MiB** on disk, or **5.28 MiB** with the shared WebAssembly modules and dictionaries.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
-| Voice | Q8 model | Weights | With shared files | Sample |
+| Voice | Q8 model | Raw GGUF size | With shared files | Sample |
 | --- | --- | ---: | ---: | --- |
-| `F` · Female | `siusiu-f-micro.gguf` | 2.49 MiB | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
-| `M` · Male | `siusiu-m-nano.gguf` | 1.30 MiB | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
+| `F` · Female | `siusiu-f-micro.gguf` | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `M` · Male | `siusiu-m-nano.gguf` | **1.30 MiB** (1,363,232 bytes) | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
 
 The voices share two WebAssembly modules and **0.82 MiB** of compressed Cantonese and English dictionaries.
 
