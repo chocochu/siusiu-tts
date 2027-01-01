@@ -3,7 +3,7 @@ import { encodeWav, loadVoice, sampleRate } from "../runtime/smolpica.mjs";
 
 const [voice, text, output = "speech.wav"] = process.argv.slice(2);
 if (!voice || !text || process.argv.length > 5) {
-  console.error('Usage: node examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" [output.wav]');
+  console.error('Usage: bun examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" [output.wav]');
   process.exitCode = 1;
 } else {
   try {

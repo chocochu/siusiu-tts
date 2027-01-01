@@ -19,17 +19,18 @@ Open **`smolpica-tts-2.5.0.html`** from the release files in a browser with WebA
 
 Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` directory contains the JavaScript module, TypeScript declarations, Q8 models, WebAssembly modules, dictionaries, checksums and licenses. The examples run directly from these files without a build step.
 
-With Node.js 22 or newer, run the following from the repository root. The example has no npm dependencies.
+From the repository root, use Bun 1.5.0 to save a WAV or start the [browser example](examples/index.html). Neither command needs a package install.
 
 ```sh
-node examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" meeting.wav
+bun examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" meeting.wav
+bun run dev
 ```
 
-For the [browser example](examples/index.html), run `python3 -m http.server 8000 --bind 127.0.0.1` from the same directory and open [localhost:8000/examples/](http://localhost:8000/examples/). The example synthesizes speech in a worker. It never sends your text to a server.
+Open [127.0.0.1:8000/examples/](http://127.0.0.1:8000/examples/) after starting the demo. The browser synthesizes speech in a worker. It never sends your text to the server.
 
 ### JavaScript
 
-The same module works on the web and in [Node](examples/speak.mjs). For a browser deployment, serve the `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
+The same module works in a browser, Bun and Node.js. For a browser deployment, serve the `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
 
 ```js
 import { loadVoice, encodeWav } from "./runtime/smolpica.mjs";
@@ -43,27 +44,28 @@ Keep the JavaScript loader, WebAssembly modules and GGUF files from the same rel
 
 ## Build and test
 
-Use Bun 1.5.0 for the [TypeScript wrapper](src/smolpica.ts) and [Blood](https://github.com/anomalyco/blood) 0.0.26 for the speech engine. Python 3.10+ checks the speech symbol contract and packages the release. These commands work without model files.
+Use Bun 1.5.0 and [Blood](https://github.com/anomalyco/blood) 0.0.26. Blood uses Clang to link the native tools on macOS. The build and native tests work without model files.
 
 ```sh
-python3 contracts/codegen.py --check
+bun run build
 blood test
-bash scripts/build.sh
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The [build script](scripts/build.sh) type-checks `src/smolpica.ts` and generates `runtime/smolpica.mjs` and `runtime/smolpica.d.mts`. Run `bun check` to check types alone.
+The [build script](scripts/build.ts) checks the speech symbol contract, type-checks the [TypeScript wrapper](src/smolpica.ts) and generates `runtime/smolpica.mjs` and `runtime/smolpica.d.mts`. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
 
 Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in `runtime/` and native tools in `target/blood/`. Existing voice files stay in place. The native frontend prints pronunciation data. The `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
-With `runtime/hk_f1.gguf` and `runtime/hk_m1.gguf` present, run the integration tests or rebuild the two downloads.
+With both voice files in `runtime/`, run the integration tests or build the full release.
 
 ```sh
-node --test tests/runtime.test.mjs
-python3 scripts/package.py
+bun test
+bun run package
 ```
 
-The packager rebuilds the runtime, runs the Node.js integration tests and writes a standalone HTML demo and runtime ZIP to `dist/`. To check an extracted ZIP on macOS, run `shasum -a 256 -c runtime/SHA256SUMS` from the checkout root. On Linux use `sha256sum -c runtime/SHA256SUMS`.
+The [packager](scripts/package.ts) rebuilds the runtime, runs both test suites and writes the standalone HTML demo, runtime ZIP, source ZIP and `SHA256SUMS` to `dist/`. The runtime ZIP includes checksums for its individual files.
+
+To type-check the development scripts too, run `bun install --frozen-lockfile` once for Bun’s type definitions, then `bun check`.
 
 ## Scope and limitations
 

@@ -1,0 +1,16 @@
+{
+  "name": "smolpica-tts",
+  "version": "2.5.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "package": "bun scripts/package.ts",
+    "codegen": "bun contracts/codegen.ts",
+    "dev": "bun scripts/serve.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  }
+}

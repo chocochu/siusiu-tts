@@ -164,7 +164,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         return 2
     }
 
-    // Streaming line-by-line stdin/stdout loop for persistent Python YueFrontendClient.
+    // Process one JSON request per line until the caller closes stdin.
     let buf = std.bytes.Bytes.with_capacity(4096)
     try {
         while true {

@@ -1,12 +1,8 @@
-#!/usr/bin/env node
-// Node.js runner for the pure-Blood `runtime/smolpica.wasm` module (zero imports, SIMD128).
-import fs from "node:fs";
-
-const wasmPath = process.env.SMOLPICA_WASM || new URL("../../runtime/smolpica.wasm", import.meta.url);
-
-const raw = fs.readFileSync(0, "utf8");
-const req = JSON.parse(raw);
-const ggufBytes = fs.readFileSync(req.gguf_path);
+#!/usr/bin/env bun
+// Inspect the WebAssembly runtime with a JSON request on stdin.
+const wasmPath = Bun.env.SMOLPICA_WASM || new URL("../../runtime/smolpica.wasm", import.meta.url);
+const req = await Bun.stdin.json();
+const ggufBytes = await Bun.file(req.gguf_path).bytes();
 const synthReq = {
   ids: req.ids ?? [],
   stress: req.stress ?? [],
@@ -20,7 +16,7 @@ const synthReq = {
   durations: req.durations ?? null,
 };
 const reqBuf = Buffer.from(JSON.stringify(synthReq), "utf8");
-const wasmBytes = fs.readFileSync(wasmPath);
+const wasmBytes = await Bun.file(wasmPath).bytes();
 
 const { instance } = await WebAssembly.instantiate(wasmBytes, {});
 const e = instance.exports;
@@ -57,4 +53,4 @@ e.blood_free(lenPtr, 4);
 if (rPtr) e.blood_free(rPtr, reqBuf.length);
 if (gPtr) e.blood_free(gPtr, ggufBytes.length);
 
-process.stdout.write(jsonStr + "\n");
+console.log(jsonStr);
