@@ -5,7 +5,7 @@
 *.safetensors
 *.pt
 *.wav
-!assets/examples/hk_f1.wav
-!assets/examples/hk_m1.wav
+!assets/examples/siusiu-f-micro.wav
+!assets/examples/siusiu-m-nano.wav
 /node_modules/
 .DS_Store

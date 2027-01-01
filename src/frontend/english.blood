@@ -176,7 +176,6 @@ priv fn lookup_hk_english(lower: str, is_all_upper: bool) -> Option<str> {
         "pytorch" => .Some("P AY1 T AO2 R CH"),
         "numpy" => .Some("N AH1 M P AY2"),
         "pica" => .Some("P IY1 K AH0"),
-        "smolpica" => .Some("S M AO1 L P IY2 K AH0"),
         "koelony" => .Some("K OW1 L AH0 N IY0"),
         "jyutping" => .Some("Y UW1 T P IH2 NG"),
         "ai" => .Some("EY1 AY1"),

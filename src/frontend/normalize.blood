@@ -795,11 +795,17 @@ pub fn normalize_text(input: str) -> str {
             }
         }
 
-        // 5i. Alphanumeric product/model codes `[A-Za-z]+\d+` (e.g. A100 -> A 一零零, G4 -> G 四, MP3 -> MP 三)
+        // 5i. Product names and alphanumeric codes (e.g. A100 -> A 一零零, G4 -> G 四, MP3 -> MP 三)
         if is_ascii_alpha_cp(chars[i]) && (i == 0 || !is_ascii_alpha_cp(chars[i - 1])) {
             let a_end = i
             while a_end < n && is_ascii_alpha_cp(chars[a_end]) {
                 a_end += 1
+            }
+            // Read the project name in Cantonese, including in hyphenated model names.
+            if a_end - i == 6 && is_word_boundary_after(chars, a_end) && match_ascii_prefix(chars, i, "siusiu", false) {
+                out.push_str("少少")
+                i = a_end
+                continue
             }
             if a_end < n && is_ascii_digit_cp(chars[a_end]) {
                 let d_end = a_end

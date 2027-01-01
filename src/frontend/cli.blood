@@ -14,7 +14,7 @@ priv struct ErrorLine {
 }
 
 priv fn default_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var("SMOLPICA_YUE_DATA_DIR") is .Some(dir) {
+    if std.sys.Env.var("SIUSIU_YUE_DATA_DIR") is .Some(dir) {
         if !dir.is_empty() {
             return dir
         }

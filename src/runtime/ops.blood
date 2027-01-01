@@ -1,5 +1,5 @@
 // Fast polynomial math & neural network ops (layer_norm, gelu, softmax, depthwise, convolve).
-namespace smolpica
+namespace siusiu
 
 priv const LOG2_E: f32 = 1.4426950408889634
 priv const FRAC_1_SQRT_2: f32 = 0.7071067811865475

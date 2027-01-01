@@ -1,5 +1,5 @@
 // Zero-import WebAssembly exports for the speech engine.
-namespace smolpica.wasm
+namespace siusiu.wasm
 
 @derive(std.Json)
 priv struct WasmSynthReq {
@@ -47,7 +47,7 @@ priv fn write_bytes(src: [u8], mut out_buf: [u8], mut out_len: u32) -> i32 {
     0
 }
 
-priv fn run_model_json(model: smolpica.Model, req_bytes: [u8]) -> (bool, str) {
+priv fn run_model_json(model: siusiu.Model, req_bytes: [u8]) -> (bool, str) {
     let req_str = try { std.text.from_utf8_slice(req_bytes)? } catch {
         std.Malformed { .. } => return (false, std.json.encode(WasmEnvelope { ok: false, error: .Some("invalid UTF-8 request") })),
     }
@@ -78,7 +78,7 @@ priv fn run_model_json(model: smolpica.Model, req_bytes: [u8]) -> (bool, str) {
         return (true, std.json.encode(WasmEnvelope { ok: true, result: .Some(move res) }))
     }
 
-    let opts = smolpica.SynthOptions {
+    let opts = siusiu.SynthOptions {
         voice: req.voice,
         speed: req.speed,
         pitch_shift: req.pitch_shift,
@@ -108,16 +108,16 @@ priv fn run_model_json(model: smolpica.Model, req_bytes: [u8]) -> (bool, str) {
         }
         (true, std.json.encode(WasmEnvelope { ok: true, result: .Some(move res) }))
     } catch {
-        smolpica.GgufError { message } => {
+        siusiu.GgufError { message } => {
             (false, std.json.encode(WasmEnvelope { ok: false, error: .Some(message) }))
         },
     }
 }
 
 /// Load a GGUF model once into an opaque handle (`0` on error).
-@export("smolpica_load")
-pub fn smolpica_load(gguf_bytes: [u8]) -> u64 {
-    let res = try smolpica.Model.from_bytes(gguf_bytes)
+@export("siusiu_load")
+pub fn siusiu_load(gguf_bytes: [u8]) -> u64 {
+    let res = try siusiu.Model.from_bytes(gguf_bytes)
     match move res {
         .Ok(model) => {
             match std.hot.try_box_new(move model) {
@@ -130,20 +130,20 @@ pub fn smolpica_load(gguf_bytes: [u8]) -> u64 {
 }
 
 /// Free a previously loaded model handle (`1` if freed, `0` if invalid).
-@export("smolpica_free")
-pub fn smolpica_free(handle: u64) -> u32 {
-    if std.hot.try_box_drop<smolpica.Model>(handle) { 1 } else { 0 }
+@export("siusiu_free")
+pub fn siusiu_free(handle: u64) -> u32 {
+    if std.hot.try_box_drop<siusiu.Model>(handle) { 1 } else { 0 }
 }
 
 /// Synthesize on a previously loaded model handle (JSON request/response).
-@export("smolpica_synthesize_json")
-pub fn smolpica_synthesize_json(
+@export("siusiu_synthesize_json")
+pub fn siusiu_synthesize_json(
     handle: u64,
     req_json: [u8],
     mut out_buf: [u8],
     mut out_len: u32,
 ) -> i32 {
-    let opt = std.hot.try_with_box<smolpica.Model, (bool, str)>(handle) { model =>
+    let opt = std.hot.try_with_box<siusiu.Model, (bool, str)>(handle) { model =>
         run_model_json(model, req_json)
     }
     match opt {
@@ -159,15 +159,15 @@ pub fn smolpica_synthesize_json(
 }
 
 /// Load a GGUF and return synthesis results or a validation error as JSON.
-@export("smolpica_verify_json")
-pub fn smolpica_verify_json(
+@export("siusiu_verify_json")
+pub fn siusiu_verify_json(
     gguf_bytes: [u8],
     req_json: [u8],
     mut out_buf: [u8],
     mut out_len: u32,
 ) -> i32 {
-    let model = try { smolpica.Model.from_bytes(gguf_bytes)? } catch {
-        smolpica.GgufError { message } => {
+    let model = try { siusiu.Model.from_bytes(gguf_bytes)? } catch {
+        siusiu.GgufError { message } => {
             let env = std.json.encode(WasmEnvelope { ok: false, error: .Some(message) })
             let rc = write_bytes(std.bytes.of_str(env).view_of(), mut out_buf, mut out_len)
             return if rc != 0 { rc } else { -2 }
@@ -183,8 +183,8 @@ pub fn smolpica_verify_json(
 /// Writes 24 kHz float32 samples into `out_pcm`, total sample count into `out_samples`,
 /// and per-token frame durations into `out_durations` (if `out_durations.len() >= ids.len()`).
 /// Returns: `0` ok, `-1` invalid handle, `-2` synthesis error, `-3` `out_pcm` too small (check `out_samples`).
-@export("smolpica_synthesize_pcm")
-pub fn smolpica_synthesize_pcm(
+@export("siusiu_synthesize_pcm")
+pub fn siusiu_synthesize_pcm(
     handle: u64,
     ids: [u32],
     stress: [u32],
@@ -215,14 +215,14 @@ pub fn smolpica_synthesize_pcm(
     } else {
         .None
     }
-    let opts = smolpica.SynthOptions {
+    let opts = siusiu.SynthOptions {
         voice: voice.to_u64(),
         speed,
         pitch_shift,
         pitch_range,
         seed,
     }
-    let opt = std.hot.try_with_box<smolpica.Model, Option<smolpica.SynthOutput>>(handle) { model =>
+    let opt = std.hot.try_with_box<siusiu.Model, Option<siusiu.SynthOutput>>(handle) { model =>
         try {
             let pair = model.stages(
                 ids64.view_of(),
@@ -234,7 +234,7 @@ pub fn smolpica_synthesize_pcm(
             )?
             .Some(move pair.0)
         } catch {
-            smolpica.GgufError { .. } => .None,
+            siusiu.GgufError { .. } => .None,
         }
     }
     match opt {

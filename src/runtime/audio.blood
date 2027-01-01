@@ -1,6 +1,6 @@
 // Source-filter DSP: paired-frame STFT cepstrum filter, band-limited pulse train, edge gain,
 // counter-based Box-Muller Gaussian PRNG, and smoothed phase noise field.
-namespace smolpica
+namespace siusiu
 
 priv const PHASE_STEPS: i64 = 16_777_216 // 1 << 24
 

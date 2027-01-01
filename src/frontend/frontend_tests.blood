@@ -149,6 +149,8 @@ test "sequence validation catches orphan closures, internal edges, and unk" {
 }
 
 test "hk text normalization and ellipsis safety" {
+    assert normalize_text("SiuSiu-tts") == "少少-tts"
+    assert normalize_text("siusius") == "siusius"
     assert normalize_unicode_and_punct("好正…真係⋯係咪...") == "好正…真係…係咪…"
     assert normalize_text("HK$$120.50") == "港幣一百二十蚊半"
     assert normalize_text("$$2") == "兩蚊"

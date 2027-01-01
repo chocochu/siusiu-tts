@@ -19,13 +19,13 @@ type Verifier = {
   __wasm_call_ctors?(): void;
   blood_alloc(size: number, alignment: number): number;
   blood_free(ptr: number, size: number): void;
-  smolpica_verify_json(
+  siusiu_verify_json(
     model: number, modelSize: number, request: number, requestSize: number,
     output: number, capacity: number, length: number,
   ): number;
 };
 
-const wasmPath = Bun.env.SMOLPICA_WASM || new URL("../../runtime/smolpica.wasm", import.meta.url);
+const wasmPath = Bun.env.SIUSIU_WASM || new URL("../../runtime/siusiu.wasm", import.meta.url);
 const req: VerifyRequest = await Bun.stdin.json();
 const ggufBytes = await Bun.file(req.gguf_path).bytes();
 const synthReq = {
@@ -61,14 +61,14 @@ const lenPtr = e.blood_alloc(4, 4) >>> 0;
 
 let outCap = 4 * 1024 * 1024;
 let outPtr = e.blood_alloc(outCap, 16) >>> 0;
-let rc = e.smolpica_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
+let rc = e.siusiu_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
 let outLen = new DataView(e.memory.buffer).getUint32(lenPtr, true);
 
 if (rc === -3) {
   e.blood_free(outPtr, outCap);
   outCap = outLen + 1024;
   outPtr = e.blood_alloc(outCap, 16) >>> 0;
-  rc = e.smolpica_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
+  rc = e.siusiu_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
   outLen = new DataView(e.memory.buffer).getUint32(lenPtr, true);
 }
 

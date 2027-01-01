@@ -1,5 +1,5 @@
 // GGUF v2/v3 reader with strict typed key getters and tensor shape/alignment/bounds validation.
-namespace smolpica
+namespace siusiu
 
 pub struct GgufError {
     pub message: str

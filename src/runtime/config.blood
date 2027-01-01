@@ -1,5 +1,5 @@
 // Model configuration & strict `yue-l1-1` contract metadata validator (zero silent fallbacks).
-namespace smolpica
+namespace siusiu
 
 pub struct Config {
     pub channels: u64

@@ -1,5 +1,5 @@
 // Layout-2 neural acoustic model and source-filter vocoder.
-namespace smolpica
+namespace siusiu
 
 priv const DURATION_TAPS: u64 = 3
 priv const YUE_SYM_PAD: u64 = 0

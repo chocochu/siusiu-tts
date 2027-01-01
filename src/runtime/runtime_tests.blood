@@ -1,5 +1,5 @@
 // Weight decoding, matrix products, fast math, noise and input validation.
-namespace smolpica
+namespace siusiu
 
 @overflow(wrap)
 priv fn pseudo_vals(count: u64, seed: u64) -> Vec<f32> {

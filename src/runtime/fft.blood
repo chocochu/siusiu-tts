@@ -1,5 +1,5 @@
 // Radix-2 Cooley-Tukey FFT and periodic Hann window for the source-filter vocoder.
-namespace smolpica
+namespace siusiu
 
 pub struct FftStage {
     pub cos: Vec<f32>

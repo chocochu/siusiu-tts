@@ -1,6 +1,6 @@
 import { $ } from "bun";
 import { name, version } from "../package.json" with { type: "json" };
-import { assets, build, credits, dictionaries, runtime } from "./build.ts";
+import { assets, build, credits, dictionaries, models, runtime } from "./build.ts";
 
 const release = `${name}-${version}`;
 type Files = Record<string, Uint8Array<ArrayBuffer>>;
@@ -62,11 +62,11 @@ await $`${process.execPath} test ./tests`;
 // Include only public sources and fixtures, even in a checkout with local build outputs.
 const sources = [
   ".gitignore", "LICENSE", "NOTICE", "README.md", "bun.lock", "package.json", "tsconfig.json", "workspace.blood",
-  "assets/icon.svg", "assets/examples/hk_f1.wav", "assets/examples/hk_m1.wav",
+  "assets/icon.svg", ...models.map(model => `assets/examples/${model}.wav`),
   "contracts/codegen.ts", "contracts/yue_l1_1.json",
   "examples/index.html", "examples/speak.ts", "examples/worker.ts",
   "scripts/build.ts", "scripts/package.ts", "scripts/serve.ts",
-  "src/smolpica.ts", "src/runtime/verify.ts",
+  "src/siusiu.ts", "src/runtime/verify.ts",
   ...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync(),
   "src/frontend/data/CMUDICT_LICENSE.txt", "src/frontend/data/compile_report.json",
   ...dictionaries.map(path => "src/frontend/data/" + path),

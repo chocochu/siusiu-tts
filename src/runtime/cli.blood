@@ -1,5 +1,5 @@
 // Inspect a GGUF model or trace synthesis stages for a JSON request on stdin.
-namespace smolpica.cli
+namespace siusiu.cli
 
 @derive(std.Json)
 pub struct VerifyRequest {
@@ -45,7 +45,7 @@ pub struct StageResponse {
     pub audio: Option<Vec<f32>> = .None
 }
 
-pub fn build_mask_summary(c: smolpica.Config) -> MaskSummary {
+pub fn build_mask_summary(c: siusiu.Config) -> MaskSummary {
     let vowel_symbols: Vec<str> = []
     let not_phone_symbols: Vec<str> = []
     let edge_symbols: Vec<str> = []
@@ -76,15 +76,15 @@ priv fn run_request(req: VerifyRequest) -> StageResponse needs { std.sys.Fs } {
     let bytes = try { std.sys.Fs.read(req.gguf_path)? } catch {
         std.sys.IoError { .. } => return err_response("failed to read ${req.gguf_path}"),
     }
-    let model = try { smolpica.Model.from_bytes(bytes.view_of())? } catch {
-        smolpica.GgufError { message } => return err_response(message),
+    let model = try { siusiu.Model.from_bytes(bytes.view_of())? } catch {
+        siusiu.GgufError { message } => return err_response(message),
     }
     let masks = build_mask_summary(model.config)
     if req.inspect_only {
         return StageResponse { ok: true, masks: .Some(move masks) }
     }
 
-    let opts = smolpica.SynthOptions {
+    let opts = siusiu.SynthOptions {
         voice: req.voice,
         speed: req.speed,
         pitch_shift: req.pitch_shift,
@@ -114,7 +114,7 @@ priv fn run_request(req: VerifyRequest) -> StageResponse needs { std.sys.Fs } {
             audio: .Some(move out.audio),
         }
     } catch {
-        smolpica.GgufError { message } => err_response(message),
+        siusiu.GgufError { message } => err_response(message),
     }
 }
 
@@ -128,15 +128,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         0
     } catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("smolpica-verify: I/O error")
+            std.sys.Stdio.eprintln("siusiu-verify: I/O error")
             1
         },
         std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("smolpica-verify: invalid UTF-8 on stdin")
+            std.sys.Stdio.eprintln("siusiu-verify: invalid UTF-8 on stdin")
             1
         },
         e => {
-            std.sys.Stdio.eprintln("smolpica-verify: JSON decode error: ${e.format()}")
+            std.sys.Stdio.eprintln("siusiu-verify: JSON decode error: ${e.format()}")
             1
         },
     }

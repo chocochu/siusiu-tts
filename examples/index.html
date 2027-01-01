@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>smolpica-tts · Cantonese text to speech</title>
+  <title>siusiu-tts · Cantonese text to speech</title>
   <link rel="icon" href="../assets/icon.svg">
   <style>
     * { box-sizing: border-box }
@@ -57,7 +57,7 @@
 <body>
 <main>
   <header>
-    <div class="brand"><img src="../assets/icon.svg" alt="" width="32" height="32">smolpica-tts</div>
+    <div class="brand"><img src="../assets/icon.svg" alt="" width="32" height="32">siusiu-tts</div>
     <div class="local">Runs locally</div>
   </header>
   <h1>Cantonese text to speech<span>.</span></h1>
@@ -73,8 +73,8 @@
     </div>
     <div class="row actions">
       <div class="switch" role="radiogroup" aria-label="Voice">
-        <label><input type="radio" name="voice" value="hk_f1" checked><span>Female</span></label>
-        <label><input type="radio" name="voice" value="hk_m1"><span>Male</span></label>
+        <label><input type="radio" name="voice" value="F" aria-label="F · Micro, female voice" checked><span>F · Micro</span></label>
+        <label><input type="radio" name="voice" value="M" aria-label="M · Nano, male voice"><span>M · Nano</span></label>
       </div>
       <button id="generate" type="submit">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10v4m5-8v12M12 2v20m5-14v8m5-6v4"/></svg>
@@ -99,7 +99,6 @@
   const examples = [text.value, "今日開會，記得帶 laptop。", "行完山之後，我哋去邊度食飯呀？", "Let's meet at the coffee shop."];
   let index = 0;
   let worker;
-  let activeVoice;
 
   function update() {
     $("#count").textContent = text.value.length + " / " + text.maxLength;
@@ -119,7 +118,7 @@
     for (const control of $("form").elements) control.disabled = loading;
     $("#generate span").textContent = loading ? "Generating…" : "Generate speech";
   }
-  function finish({ wav, error }) {
+  function finish({ wav, model, error }) {
     busy(false);
     if (error) {
       status.textContent = error;
@@ -128,15 +127,15 @@
     if (player.src) URL.revokeObjectURL(player.src);
     player.src = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
     $("#result a").href = player.src;
-    $("#result a").download = activeVoice + ".wav";
-    $("#result strong").textContent = activeVoice === "hk_f1" ? "Female voice" : "Male voice";
+    $("#result a").download = model + ".wav";
+    $("#result strong").textContent = model;
     $("#result").hidden = false;
     player.play().catch(() => { status.textContent = "Press play to listen."; });
   }
   $("form").onsubmit = event => {
     event.preventDefault();
     update();
-    activeVoice = $("input:checked").value;
+    const voice = $("input:checked").value;
     busy(true);
     try {
       if (!worker) {
@@ -148,7 +147,7 @@
           finish({ error: "Could not load the speech worker. Serve this directory on localhost." });
         };
       }
-      worker.postMessage({ voice: activeVoice, text: text.value });
+      worker.postMessage({ voice, text: text.value });
     } catch (error) {
       finish({ error: "Open the example through a local web server. See the README for details." });
     }

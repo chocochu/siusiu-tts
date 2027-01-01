@@ -1,15 +1,15 @@
 Package {
-    name: "smolpica"
-    entry: "smolpica.cli.main"
+    name: "siusiu"
+    entry: "siusiu.cli.main"
     caps: [.Fs, .Env, .Stdio]
     test_caps: [.Fs, .Env, .Stdio]
     ffi: Ffi {
         symbols: [
-            "smolpica_load"
-            "smolpica_free"
-            "smolpica_verify_json"
-            "smolpica_synthesize_json"
-            "smolpica_synthesize_pcm"
+            "siusiu_load"
+            "siusiu_free"
+            "siusiu_verify_json"
+            "siusiu_synthesize_json"
+            "siusiu_synthesize_pcm"
         ]
     }
 }

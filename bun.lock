@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "smolpica-tts",
+      "name": "siusiu-tts",
       "devDependencies": {
         "@types/bun": "1.5.0",
       },

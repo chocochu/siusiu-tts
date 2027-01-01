@@ -128,7 +128,7 @@ HR 問你幾時可以返工，仲叫你帶埋 HKID 同 bank account proof。
 GPS 帶咗我行條窄路，好彩最後都準時去到目的地。
 我哋用 Kubernetes 管理成百個 microservice，出事會自動 restart。
 呢套 NumPy 同 PyTorch pipeline 支援 bf16 混合精度訓練。
-smolpica-tts 用純 Rust 寫前端，完全唔使依賴 OpenCC。
+siusiu-tts 用純 Blood 寫前端，完全唔使依賴 OpenCC。
 koelony 公開嘅 Pica 模型同 Cantonese ASR 都係 Apache 授權。
 呢個 vibe-coding 嘅 prototype 雖然細，但係功能非常齊全。
 我哋要計清楚每個測試集嘅 CER 同 WER，再用 MFA 做 forced alignment。

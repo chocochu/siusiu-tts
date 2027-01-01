@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import { encodeWav, loadVoice, sampleRate } from "#smolpica";
+import { encodeWav, loadVoice, modelNames, sampleRate } from "#siusiu";
 
 const read = (name: string) => Bun.file(`${import.meta.dir}/../runtime/${name}`).bytes();
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";
 
-for (const id of ["hk_f1", "hk_m1"] as const) {
-  test(id + " produces the published sample and recovers after bad inputs", async () => {
+for (const [id, model] of [["F", "siusiu-f-micro"], ["M", "siusiu-m-nano"]] as const) {
+  test(model + " produces the published sample and recovers after bad inputs", async () => {
+    expect(modelNames[id]).toBe(model);
     const speak = await loadVoice(id, read);
     const first = speak(sentence);
     const wav = encodeWav(first);
     const view = new DataView(wav.buffer);
     expect(view.getUint32(24, true)).toBe(sampleRate);
     expect(view.getUint32(40, true)).toBe(first.length * 2);
-    const example = await Bun.file(`${import.meta.dir}/../assets/examples/${id}.wav`).bytes();
+    const example = await Bun.file(`${import.meta.dir}/../assets/examples/${model}.wav`).bytes();
     expect(wav).toEqual(example);
     expect(() => speak("   ")).toThrow(/text/);
     expect(() => speak("🌧️")).toThrow(/sentence/);
@@ -27,7 +28,7 @@ for (const id of ["hk_f1", "hk_m1"] as const) {
 }
 
 test("loud transients leave headroom in the exported speech", async () => {
-  const speak = await loadVoice("hk_f1", read);
+  const speak = await loadVoice("F", read);
   const pcm = speak("請打 9123 4567。", 4);
   const peak = pcm.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
   expect(peak).toBeGreaterThan(0.98);
@@ -37,6 +38,6 @@ test("loud transients leave headroom in the exported speech", async () => {
 test("unknown and swapped voices are rejected before inference", async () => {
   // @ts-expect-error JavaScript callers can still supply an unknown voice.
   await expect(loadVoice("unknown", read)).rejects.toThrow(/Choose/);
-  const swapped = (name: string) => read(name === "hk_f1.gguf" ? "hk_m1.gguf" : name);
-  await expect(loadVoice("hk_f1", swapped)).rejects.toThrow(/Wrong/);
+  const swapped = (name: string) => read(name === "siusiu-f-micro.gguf" ? "siusiu-m-nano.gguf" : name);
+  await expect(loadVoice("F", swapped)).rejects.toThrow(/Wrong/);
 });

@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { encodeWav, loadVoice, type Voice } from "#smolpica";
+import { encodeWav, loadVoice, modelNames, type Voice } from "#siusiu";
 
 type Request = { voice: Voice; text: string };
 declare const self: Pick<Worker, "onmessage" | "postMessage"> & {
@@ -19,7 +19,7 @@ self.onmessage = async ({ data: { voice, text } }: MessageEvent<Request>) => {
       voices.set(voice, speak);
     }
     const wav = encodeWav(speak(text));
-    self.postMessage({ wav }, [wav.buffer]);
+    self.postMessage({ wav, model: modelNames[voice] }, [wav.buffer]);
   } catch (error) {
     self.postMessage({ error: error instanceof Error ? error.message : String(error) });
   }

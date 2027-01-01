@@ -1,13 +1,14 @@
 /// <reference lib="dom" />
 
 export const sampleRate = 24000;
-// Both single-speaker GGUFs use voice index 0. Their checked syllable policies differ.
-const models = {
-  hk_m1: "bf1469a6c24c242800c0ff2bf634361d6ade0ecd12b4e88542722fbbfdd4e1ff",
-  hk_f1: "64a8a843e994d27336a1c0752d439043de55eadbe381f37ab0575856c26581c1",
+export const modelNames = Object.freeze({ F: "siusiu-f-micro", M: "siusiu-m-nano" });
+export type Voice = keyof typeof modelNames;
+
+const checksums: Record<Voice, string> = {
+  F: "d65b5af6fff32f8a00830995d7301c51d355f9f4009d48f9290b336a8442759c",
+  M: "067f8aa40d3ad8c3deb5c40fe7a7ee44aebcbb105b734598487a71f85ce2b0c6",
 };
 
-export type Voice = keyof typeof models;
 type Bytes = Uint8Array<ArrayBuffer>;
 type ReadFile = (name: string) => Bytes | Promise<Bytes>;
 type Block = [ptr: number, size: number];
@@ -24,13 +25,13 @@ type Heap = {
 // Blood passes byte slices as pointer/length pairs and opaque u64 handles as bigints.
 type Call = (handle: bigint, ...args: number[]) => number;
 type Modules = {
-  smolpica_load: { smolpica_synthesize_json: Call; smolpica_synthesize_pcm: Call };
+  siusiu_load: { siusiu_synthesize_json: Call; siusiu_synthesize_pcm: Call };
   yue_frontend_load: { yue_frontend_process_json: Call };
 };
 type Loaded<T> = { wasm: Heap & T; handle: bigint };
 type Tokens = { ids: number[]; tones: number[] };
 type Responses = {
-  smolpica_synthesize_json: { result: { voices: string[]; closure_policy: string } };
+  siusiu_synthesize_json: { result: { voices: string[]; closure_policy: string } };
   yue_frontend_process_json: Tokens;
 };
 
@@ -97,7 +98,7 @@ function query<K extends keyof Responses>(
 // The v2.5 models allow 3,000 frames of 256 samples each.
 const maxSamples = 3000 * 256;
 
-function render({ wasm, handle }: Loaded<Modules["smolpica_load"]>, { ids, tones }: Tokens, seed: number) {
+function render({ wasm, handle }: Loaded<Modules["siusiu_load"]>, { ids, tones }: Tokens, seed: number) {
   if (ids.length > 512) throw new Error("Too many speech tokens. Split the text into shorter sentences.");
   return temporary(wasm, (alloc) => {
     const n = ids.length;
@@ -107,7 +108,7 @@ function render({ wasm, handle }: Loaded<Modules["smolpica_load"]>, { ids, tones
     const count = alloc(4);
     new Uint32Array(wasm.memory.buffer, phones, n).set(ids);
     new Uint32Array(wasm.memory.buffer, pitch, n).set(tones);
-    const rc = wasm.smolpica_synthesize_pcm(
+    const rc = wasm.siusiu_synthesize_pcm(
       handle, phones, n, pitch, n, 0, 0, // predicted durations
       0, 1, 0, 1, seed,                 // speaker, speed, pitch shift, pitch range, seed
       output, maxSamples, count, 0, 0,
@@ -129,20 +130,20 @@ function render({ wasm, handle }: Loaded<Modules["smolpica_load"]>, { ids, tones
 
 /** Load once and reuse the returned function. read(name) supplies a Uint8Array. */
 export async function loadVoice(voice: Voice, read: ReadFile = fetchFile) {
-  if (!Object.hasOwn(models, voice)) throw new Error("Choose hk_m1 or hk_f1.");
+  if (!Object.hasOwn(modelNames, voice)) throw new Error("Choose M or F.");
   const [model, engine, frontend, yue, en] = await Promise.all([
-    voice + ".gguf", "smolpica.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
+    modelNames[voice] + ".gguf", "siusiu.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
   ].map(name => read(name)));
   if (!globalThis.crypto?.subtle) throw new Error("Open the example on localhost or over HTTPS.");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", model));
   const hash = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
-  if (hash !== models[voice]) throw new Error("Wrong or damaged model file for " + voice + ".");
+  if (hash !== checksums[voice]) throw new Error("Wrong or damaged model file for " + voice + ".");
 
   const [tts, fe] = await Promise.all([
-    instantiate(engine, "smolpica_load", model),
+    instantiate(engine, "siusiu_load", model),
     instantiate(frontend, "yue_frontend_load", yue, en),
   ]);
-  const { result } = query(tts, "smolpica_synthesize_json", "{}");
+  const { result } = query(tts, "siusiu_synthesize_json", "{}");
   const policy = ["split_closures", "atomic_unclamped"].indexOf(result.closure_policy);
   if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice) {
     throw new Error("Unexpected model metadata.");

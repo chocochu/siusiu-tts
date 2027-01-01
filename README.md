@@ -1,30 +1,32 @@
 <img src="assets/icon.svg" width="54" height="54" alt="">
 
-# smolpica-tts
+# siusiu-tts
 
 Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser or Node.js. The smaller Q8 model is **1.30 MiB**. The two models, WebAssembly modules and dictionaries together are **5.72 MiB**.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
-| Voice | Model | Weight size | Listen to the same sentence |
+| Voice | Q8 model | Weight size | Listen to the same sentence |
 | --- | --- | ---: | --- |
-| `hk_f1` · Female | Micro, Q8 | 2.49 MiB | [WAV · 2.89 s](assets/examples/hk_f1.wav) |
-| `hk_m1` · Male | Nano, Q8 | 1.30 MiB | [WAV · 2.72 s](assets/examples/hk_m1.wav) |
+| `F` · Female | `siusiu-f-micro.gguf` | 2.49 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `M` · Male | `siusiu-m-nano.gguf` | 1.30 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
 
 ## Try it offline
 
-Open **`smolpica-tts-2.5.0.html`** from the release files in a browser with WebAssembly SIMD support. Choose a voice, enter a sentence and select **Generate speech**. The page includes both voices. You can play the result or save it as a 24 kHz mono WAV.
+Open **`siusiu-tts-2.5.0.html`** from the release files in a browser with WebAssembly SIMD support. Choose a voice, enter a sentence and select **Generate speech**. The page includes both voices. You can play the result or save it as a 24 kHz mono WAV.
 
 ## Use the source
 
-Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` directory contains the JavaScript module, TypeScript declarations, Q8 models, WebAssembly modules, dictionaries, checksums and licenses. The examples run directly from these files without a build step.
+Extract **`siusiu-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` directory contains the JavaScript module, TypeScript declarations, Q8 models, WebAssembly modules, dictionaries, checksums and licenses. The examples run directly from these files without a build step.
 
 From the repository root, use Bun 1.5.0 to save a WAV or start the [browser example](examples/index.html). Neither command needs a package install.
 
 ```sh
-bun examples/speak.ts hk_f1 "今日開會，記得帶 laptop。" meeting.wav
+bun examples/speak.ts F "今日開會，記得帶 laptop。" meeting.wav
 bun run dev
 ```
+
+Use `F` or `M` to select a voice. If you omit the output path, the CLI saves `siusiu-f-micro.wav` or `siusiu-m-nano.wav`.
 
 Open [127.0.0.1:8000/examples/](http://127.0.0.1:8000/examples/) after starting the demo. The browser synthesizes speech in a worker. It never sends your text to the server.
 
@@ -33,14 +35,14 @@ Open [127.0.0.1:8000/examples/](http://127.0.0.1:8000/examples/) after starting 
 The same module works in a browser, Bun and Node.js. For a browser deployment, serve the `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
 
 ```js
-import { loadVoice, encodeWav } from "./runtime/smolpica.mjs";
+import { loadVoice, encodeWav } from "./runtime/siusiu.mjs";
 
-const speak = await loadVoice("hk_m1");
+const speak = await loadVoice("M");
 const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
 const wav = new Blob([encodeWav(pcm)], { type: "audio/wav" });
 ```
 
-Keep the JavaScript loader, WebAssembly modules and GGUF files from the same release together. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `hk_m1` and splits their final closures for `hk_f1`.
+Keep the JavaScript loader, WebAssembly modules and GGUF files from the same release together. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `M` and splits their final closures for `F`.
 
 ## Build and test
 
@@ -52,9 +54,9 @@ blood test
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The [build script](scripts/build.ts) checks the speech symbol contract and compiles the [TypeScript wrapper](src/smolpica.ts) and [browser worker](examples/worker.ts) into `runtime/smolpica.mjs`, `runtime/smolpica.d.mts` and `runtime/worker.mjs`. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
+The [build script](scripts/build.ts) checks the speech symbol contract and compiles the [TypeScript wrapper](src/siusiu.ts) and [browser worker](examples/worker.ts) into `runtime/siusiu.mjs`, `runtime/siusiu.d.mts` and `runtime/worker.mjs`. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
 
-Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in `runtime/` and native tools in `target/blood/`. Existing voice files stay in place. The native frontend prints pronunciation data. The `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in `runtime/` and native tools in `target/blood/`. Existing voice files stay in place. The native frontend prints pronunciation data. The `siusiu-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
 With both voice files in `runtime/`, run the integration tests or build the full release.
 

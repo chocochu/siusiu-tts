@@ -109,7 +109,7 @@ function render(namespace: string) {
 
 export async function generate(mode: "check" | "write") {
   validate();
-  for (const [dir, namespace] of Object.entries({ frontend: "yue_frontend", runtime: "smolpica" })) {
+  for (const [dir, namespace] of Object.entries({ frontend: "yue_frontend", runtime: "siusiu" })) {
     const path = `src/${dir}/contract_generated.blood`;
     const file = Bun.file(`${import.meta.dir}/../${path}`);
     const content = render(namespace);

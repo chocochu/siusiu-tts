@@ -1,5 +1,5 @@
 // Compact GGUF tensor storage (F32, F16, Q8_0, Q4_1) and SIMD-accelerated tiled matrix products.
-namespace smolpica
+namespace siusiu
 
 pub const GGML_F32: u32 = 0
 pub const GGML_F16: u32 = 1

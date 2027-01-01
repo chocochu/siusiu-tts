@@ -1,15 +1,17 @@
 import { $ } from "bun";
 import { generate } from "../contracts/codegen.ts";
 import { packageManager } from "../package.json" with { type: "json" };
+import { modelNames } from "../src/siusiu.ts";
 
 export const dictionaries = ["en_cmudict.bin.zlib", "yue_lexicon.bin.zlib"];
-const modules = { smolpica: "smolpica-verify", yue_frontend: "yue-frontend" };
+export const models = Object.values(modelNames);
+const modules = { siusiu: "siusiu-verify", yue_frontend: "yue-frontend" };
 export const assets = [
   ...Object.keys(modules).map(name => name + ".wasm"),
-  "hk_f1.gguf", "hk_m1.gguf", ...dictionaries,
+  ...models.map(name => name + ".gguf"), ...dictionaries,
 ];
 export const credits = ["LICENSE", "NOTICE", "CMUDICT_LICENSE.txt"];
-export const runtime = ["smolpica.mjs", "smolpica.d.mts", "worker.mjs", ...assets, ...credits];
+export const runtime = ["siusiu.mjs", "siusiu.d.mts", "worker.mjs", ...assets, ...credits];
 
 export async function build() {
   if (`bun@${Bun.version}` !== packageManager) {
@@ -19,7 +21,7 @@ export async function build() {
   await generate("check");
 
   const api = await Bun.build({
-    entrypoints: ["src/smolpica.ts"],
+    entrypoints: ["src/siusiu.ts"],
     target: "browser",
     format: "esm",
     naming: "[name].mjs",
@@ -41,7 +43,7 @@ export async function build() {
     plugins: [{
       name: "runtime",
       setup(builder) {
-        builder.onResolve({ filter: /^#smolpica$/ }, () => ({ path: "./smolpica.mjs", external: true }));
+        builder.onResolve({ filter: /^#siusiu$/ }, () => ({ path: "./siusiu.mjs", external: true }));
       },
     }],
   });
