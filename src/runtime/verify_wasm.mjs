@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 // Node.js runner for the pure-Blood `runtime/chibi_tts.wasm` module (zero imports, SIMD128).
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const wasmPath = process.env.SMOLPICA_CHIBI_WASM || path.resolve(here, "..", "runtime", "chibi_tts.wasm");
+const wasmPath = process.env.SMOLPICA_CHIBI_WASM || new URL("../../runtime/chibi_tts.wasm", import.meta.url);
 
 const raw = fs.readFileSync(0, "utf8");
 const req = JSON.parse(raw);

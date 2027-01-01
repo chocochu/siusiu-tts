@@ -10,7 +10,7 @@ done
 blood build yue_frontend.cli.main --release -o target/blood/yue-frontend
 blood build chibi_tts.verify.main --release -o target/blood/chibi-tts-verify
 
-cp yue_frontend/data/{yue_lexicon,en_cmudict}.bin.zlib runtime/
+cp src/frontend/data/{yue_lexicon,en_cmudict}.bin.zlib runtime/
 for dir in runtime target/blood; do
-    cp LICENSE NOTICE yue_frontend/data/CMUDICT_LICENSE.txt "$dir/"
+    cp LICENSE NOTICE src/frontend/data/CMUDICT_LICENSE.txt "$dir/"
 done

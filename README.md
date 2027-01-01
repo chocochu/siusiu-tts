@@ -29,7 +29,7 @@ For the [browser example](examples/index.html), run `python3 -m http.server 8000
 
 ### JavaScript
 
-The [same module](src/smolpica.mjs) works on the web and in [Node](examples/speak.mjs). In a browser, serve `src/` and `runtime/` as sibling directories on localhost or HTTPS. Load a voice once and reuse it for short utterances.
+The [same module](src/smolpica.mjs) works on the web and in [Node](examples/speak.mjs). For a browser deployment, serve `src/smolpica.mjs` and the top-level `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
 
 ```js
 import { loadVoice, encodeWav } from "./src/smolpica.mjs";
@@ -52,7 +52,7 @@ bash scripts/build.sh
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The build writes the WASM modules, dictionaries and notices to `runtime/` and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `chibi-tts-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+The build reads the Blood packages in [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/). It writes the WebAssembly modules, dictionaries and notices to the top-level `runtime/` directory and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `chibi-tts-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
 With `runtime/hk_f1.gguf` and `runtime/hk_m1.gguf` present, run the integration tests or rebuild the two downloads.
 
@@ -65,7 +65,7 @@ The packager runs the integration tests and writes a standalone HTML demo and ru
 
 ## Scope and limitations
 
-- The [frontend](yue_frontend/) handles Cantonese pronunciation, text normalization and English stress. The [acoustic model and vocoder](chibi_tts/) turn speech tokens into audio. Both use the [same 136-symbol contract](contracts/yue_l1_1.json).
+- The [frontend](src/frontend/) handles Cantonese pronunciation, text normalization and English stress. The [acoustic model and vocoder](src/runtime/) turn speech tokens into audio. Both use the [same 136-symbol contract](contracts/yue_l1_1.json).
 - Each call supports up to 512 speech tokens and 3,000 acoustic frames (32 seconds). Split longer passages at sentence boundaries.
 - Listen back to names, telephone numbers, floor labels and mixed time formats. For example, spelling out a number digit by digit can prevent it being read as a single quantity.
 - The JavaScript wrapper scales down the entire utterance if the waveform peak exceeds 0.99. Direct float PCM callers should check peaks before converting to an integer format.
@@ -74,4 +74,4 @@ The packager runs the integration tests and writes a standalone HTML demo and ru
 
 Both voices are synthetic. We generated speaker seeds with [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and used [Koelony Pica](https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview) to produce Cantonese references and training speech. The original runs did not record the exact upstream weight revisions. Pica's model card does not list all of its fine-tuning data.
 
-The project code and weights use [Apache 2.0](LICENSE). The compiled dictionaries include [Rime Cantonese](https://github.com/rime/rime-cantonese) under CC BY 4.0 and [CMUdict](yue_frontend/data/CMUDICT_LICENSE.txt) under BSD-2-Clause. Keep the [third-party notices](NOTICE), license and CMUdict terms with redistributed runtimes.
+The project code and weights use [Apache 2.0](LICENSE). The compiled dictionaries include [Rime Cantonese](https://github.com/rime/rime-cantonese) under CC BY 4.0 and [CMUdict](src/frontend/data/CMUDICT_LICENSE.txt) under BSD-2-Clause. Keep the [third-party notices](NOTICE), license and CMUdict terms with redistributed runtimes.

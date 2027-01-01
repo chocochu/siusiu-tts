@@ -62,7 +62,7 @@ def main():
     for name, data in files.items():
         if name.endswith((".wasm", ".gguf")):
             continue
-        directory = ROOT if name in {"LICENSE", "NOTICE"} else ROOT / "yue_frontend/data"
+        directory = ROOT if name in {"LICENSE", "NOTICE"} else ROOT / "src/frontend/data"
         if data != (directory / name).read_bytes():
             raise ValueError(f"Stale {name}. Rebuild the runtime first.")
     page = portable_page(files)

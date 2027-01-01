@@ -1,5 +1,5 @@
 // Hong Kong Cantonese + English text normalization (`tn.blood`).
-// Mirrors `yue_frontend/src/tn.rs` 1-to-1 with ellipsis-safe fullwidth/HK-compatibility normalization.
+// Mirrors the Rust frontend’s `tn.rs` with ellipsis-safe fullwidth/HK-compatibility normalization.
 namespace yue_frontend
 
 priv const ELLIPSIS_SENTINEL: u32 = 0xE000

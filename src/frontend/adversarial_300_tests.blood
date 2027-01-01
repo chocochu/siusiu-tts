@@ -47,7 +47,7 @@ test "adversarial 320 sentences zero panics zero unk both policies" {
         let fixture_path = if std.sys.Fs.exists("tests/fixtures/adversarial_320.txt") ?? false {
             "tests/fixtures/adversarial_320.txt"
         } else {
-            "../tests/fixtures/adversarial_320.txt"
+            "../../tests/fixtures/adversarial_320.txt"
         }
         let raw = std.sys.Fs.read_text(fixture_path)?
         let lines = raw.lines()

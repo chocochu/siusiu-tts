@@ -8,7 +8,7 @@ runtimes.
 
 Upstream and third-party notices:
 
-1. Acoustic network, source-filter vocoder, layout-2 GGUF format, and Blood runtime (`chibi_tts/`):
+1. Acoustic network, source-filter vocoder, layout-2 GGUF format, and Blood runtime (`src/runtime/`):
    - mili-tts (Python package `mili_tts`, Mandarin module `mili_tts.mili_tts_zh`)
      Copyright 2026 Kevin Zhou and contributors
      Licensed under the Apache License, Version 2.0.
@@ -22,7 +22,7 @@ Upstream and third-party notices:
      Licensed under the Apache License, Version 2.0.
      https://github.com/simulacra-inc/chibi-runtime
      https://github.com/simulacra-inc/chibi-tts
-     Ported to Blood in `chibi_tts/` with strict `yue-l1-1` contract metadata validation
+     Ported to Blood in `src/runtime/` with strict `yue-l1-1` contract metadata validation
      (`closure_policy`, `contract_sha256`, `not_phones`, `vowels`), portable `std.simd.f32x4`
      tiled matrix kernels, and zero-import `wasm32-unknown-unknown` cdylib exports.
    - tiny-voca by Muhammed Nazeem (n4ze3m)
@@ -57,13 +57,13 @@ Upstream and third-party notices:
      Pinned commit: 7c38d08310ffafe8d408942cc3d1bd6719e7a9d1
      https://github.com/rime/rime-cantonese
      https://creativecommons.org/licenses/by/4.0/
-     Compiled and delta-pruned into `yue_frontend/data/yue_lexicon.bin.zlib`; retains CanCLID
+     Compiled and delta-pruned into `src/frontend/data/yue_lexicon.bin.zlib`; retains CanCLID
      attribution and modification notice.
    - CMU Pronouncing Dictionary (cmusphinx/cmudict, BSD-2-Clause License)
      Pinned commit: 74790861f652b15e4ac49015a90074ad62a27690
      https://github.com/cmusphinx/cmudict
-     Compiled into `yue_frontend/data/en_cmudict.bin.zlib`; full upstream copyright and
-     redistribution notice retained in `yue_frontend/data/CMUDICT_LICENSE.txt`.
+     Compiled into `src/frontend/data/en_cmudict.bin.zlib`; full upstream copyright and
+     redistribution notice retained in `src/frontend/data/CMUDICT_LICENSE.txt`.
    - OpenCC STCharacters.txt (BYVoid/OpenCC, Apache License 2.0)
      Pinned commit: 85cd9bb77114a9457f16e9cfddc2cb2cce7d96d9
      https://github.com/BYVoid/OpenCC

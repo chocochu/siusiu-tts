@@ -19,13 +19,13 @@ priv fn default_data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
             return dir
         }
     }
-    if std.sys.Fs.exists("yue_frontend/data/yue_lexicon.bin.zlib") ?? false {
-        return "yue_frontend/data"
+    if std.sys.Fs.exists("src/frontend/data/yue_lexicon.bin.zlib") ?? false {
+        return "src/frontend/data"
     }
     if std.sys.Fs.exists("data/yue_lexicon.bin.zlib") ?? false {
         return "data"
     }
-    "yue_frontend/data"
+    "src/frontend/data"
 }
 
 priv fn load_frontend(data_dir: str) -> yue_frontend.YueFrontend needs { std.sys.Fs } fails { std.sys.IoError, yue_frontend.LexiconError } {

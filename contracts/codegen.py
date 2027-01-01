@@ -2,8 +2,8 @@
 """Single-source contract codegen & verifier for `yue-l1-1`.
 
 Reads `contracts/yue_l1_1.json` and generates/checks:
-  - `yue_frontend/symbols_generated.blood`
-  - `chibi_tts/yue_contract_generated.blood`
+  - `src/frontend/symbols_generated.blood`
+  - `src/runtime/yue_contract_generated.blood`
 """
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "contracts" / "yue_l1_1.json"
 
 TARGETS = {
-    "blood_frontend": ROOT / "yue_frontend" / "symbols_generated.blood",
-    "blood_runtime": ROOT / "chibi_tts" / "yue_contract_generated.blood",
+    "blood_frontend": ROOT / "src" / "frontend" / "symbols_generated.blood",
+    "blood_runtime": ROOT / "src" / "runtime" / "yue_contract_generated.blood",
 }
 
 SEMANTIC_KEYS = (
