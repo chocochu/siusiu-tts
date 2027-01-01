@@ -4,7 +4,7 @@ import { encodeWav, loadVoice, modelNames, sampleRate } from "#siusiu";
 const read = (name: string) => Bun.file(`${import.meta.dir}/../runtime/${name}`).bytes();
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";
 
-for (const [id, model] of [["F", "siusiu-f-micro"], ["M", "siusiu-m-nano"]] as const) {
+for (const [id, model] of [["F", "siusiu-f-micro"], ["M", "siusiu-m-nano"], ["M-micro", "siusiu-m-micro"]] as const) {
   test(model + " produces the published sample and recovers after bad inputs", async () => {
     expect(modelNames[id]).toBe(model);
     const speak = await loadVoice(id, read);

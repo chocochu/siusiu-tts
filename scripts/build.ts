@@ -49,6 +49,7 @@ export async function build() {
   });
   await Bun.write("runtime/worker.mjs", worker.outputs[0]);
 
+  for (const name of models) await Bun.write(`runtime/${name}.gguf`, Bun.file(`models/${name}.gguf`));
   for (const name of dictionaries) await Bun.write("runtime/" + name, Bun.file("src/frontend/data/" + name));
   for (const name of credits) {
     const source = Bun.file(name === "CMUDICT_LICENSE.txt" ? "src/frontend/data/" + name : name);

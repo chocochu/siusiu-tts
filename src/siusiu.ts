@@ -1,11 +1,16 @@
 /// <reference lib="dom" />
 
 export const sampleRate = 24000;
-export const modelNames = Object.freeze({ F: "siusiu-f-micro", M: "siusiu-m-nano" });
+export const modelNames = Object.freeze({
+  F: "siusiu-f-micro",
+  M: "siusiu-m-nano",
+  "M-micro": "siusiu-m-micro",
+});
 export type Voice = keyof typeof modelNames;
 
 const checksums: Record<Voice, string> = {
   F: "d65b5af6fff32f8a00830995d7301c51d355f9f4009d48f9290b336a8442759c",
+  "M-micro": "a180267ad389dc478acea63e410060cef31054d3184cf739f2128aadaf3b4093",
   M: "067f8aa40d3ad8c3deb5c40fe7a7ee44aebcbb105b734598487a71f85ce2b0c6",
 };
 
@@ -130,7 +135,7 @@ function render({ wasm, handle }: Loaded<Modules["siusiu_load"]>, { ids, tones }
 
 /** Load once and reuse the returned function. read(name) supplies a Uint8Array. */
 export async function loadVoice(voice: Voice, read: ReadFile = fetchFile) {
-  if (!Object.hasOwn(modelNames, voice)) throw new Error("Choose M or F.");
+  if (!Object.hasOwn(modelNames, voice)) throw new Error("Choose F, M or M-micro.");
   const [model, engine, frontend, yue, en] = await Promise.all([
     modelNames[voice] + ".gguf", "siusiu.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
   ].map(name => read(name)));
@@ -145,7 +150,7 @@ export async function loadVoice(voice: Voice, read: ReadFile = fetchFile) {
   ]);
   const { result } = query(tts, "siusiu_synthesize_json", "{}");
   const policy = ["split_closures", "atomic_unclamped"].indexOf(result.closure_policy);
-  if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice) {
+  if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice[0]) {
     throw new Error("Unexpected model metadata.");
   }
   return function speak(text: string, seed = 0) {

@@ -1,4 +1,5 @@
 import { $ } from "bun";
+import { build as buildSite, type Rolldown } from "vite";
 import { name, version } from "../package.json" with { type: "json" };
 import { assets, build, credits, dictionaries, models, runtime } from "./build.ts";
 
@@ -26,7 +27,7 @@ async function zip(files: Files, prefix = "") {
 
 function inline(page: string, pattern: string, value: string) {
   if (page.indexOf(pattern) < 0 || page.indexOf(pattern) !== page.lastIndexOf(pattern)) {
-    throw new Error(`Expected exactly one ${pattern} in the browser example`);
+    throw new Error(`Expected exactly one ${pattern} in the site`);
   }
   return page.replace(pattern, () => value);
 }
@@ -42,16 +43,38 @@ async function offlinePage(files: Files) {
   const base64 = (path: string) => Buffer.from(files["runtime/" + path]).toString("base64");
   const data = Object.fromEntries(assets.map(path => [path, base64(path)]));
   const worker = `self.assets = ${JSON.stringify(data)};\n${await outputs[0].text()}`;
-  const blob = `URL.createObjectURL(new Blob([${JSON.stringify(worker)}], {type: "text/javascript"}))`;
-  let page = await Bun.file("examples/index.html").text();
-  page = inline(page, '"../runtime/worker.mjs", { type: "module" }', blob);
-  const icon = Buffer.from(await Bun.file("assets/icon.svg").arrayBuffer()).toString("base64");
-  page = page.replaceAll("../assets/icon.svg", "data:image/svg+xml;base64," + icon);
+
+  const site = await buildSite({
+    root: "site",
+    logLevel: "warn",
+    publicDir: false,
+    build: { write: false, assetsInlineLimit: Number.MAX_SAFE_INTEGER },
+  }) as Rolldown.RolldownOutput;
+  let page = "";
+  const icons: [path: string, url: string][] = [];
+  const tags: [pattern: RegExp, tag: string][] = [];
+  for (const file of site.output) {
+    if (file.type === "chunk") {
+      tags.push([/<script type="module"[^>]* src="[^"]*"><\/script>/, `<script type="module">${file.code}</script>`]);
+    } else if (file.fileName === "index.html") {
+      page = String(file.source);
+    } else if (file.fileName.endsWith(".css")) {
+      tags.push([/<link rel="stylesheet"[^>]*>/, `<style>${file.source}</style>`]);
+    } else {
+      // Vite keeps favicons as files at any inline limit.
+      const url = `data:${Bun.file(file.fileName).type};base64,${Buffer.from(file.source).toString("base64")}`;
+      icons.push([`./${file.fileName}`, url]);
+    }
+  }
+  for (const [path, url] of icons) page = inline(page, path, url);
   for (const path of credits) {
     const url = "data:text/plain;charset=utf-8;base64," + base64(path);
-    page = inline(page, `href="../runtime/${path}"`, `download="${path}" href="${url}"`);
+    page = inline(page, `href="./${path}"`, `download="${path}" href="${url}"`);
   }
-  if (/\.\.\/(assets|runtime|src)\//.test(page)) throw new Error("Unresolved file in offline demo");
+  if (/<\/script/i.test(worker)) throw new Error("The worker would end its script tag early");
+  tags.push([/<\/body>/, `<script type="text/plain" id="worker">${worker}</script>\n</body>`]);
+  for (const [pattern, tag] of tags) page = inline(page, page.match(pattern)?.[0] ?? String(pattern), tag);
+  if (/(src|href)="\.{0,2}\//.test(page)) throw new Error("Unresolved file in offline demo");
   return new TextEncoder().encode(page);
 }
 
@@ -62,10 +85,11 @@ await $`${process.execPath} test ./tests`;
 // Include only public sources and fixtures, even in a checkout with local build outputs.
 const sources = [
   ".gitignore", "LICENSE", "NOTICE", "README.md", "bun.lock", "package.json", "tsconfig.json", "workspace.blood",
-  "assets/icon.svg", ...models.map(model => `assets/examples/${model}.wav`),
+  "site/icon.svg", ...models.flatMap(model => [`models/${model}.gguf`, `assets/examples/${model}.wav`]),
   "contracts/codegen.ts", "contracts/yue_l1_1.json",
-  "examples/index.html", "examples/speak.ts", "examples/worker.ts",
-  "scripts/build.ts", "scripts/package.ts", "scripts/serve.ts",
+  "examples/speak.ts", "examples/worker.ts",
+  "scripts/build.ts", "scripts/package.ts",
+  ...new Bun.Glob("site/*.{html,css,ts,png}").scanSync(), ...new Bun.Glob("site/audio/*.mp3").scanSync(),
   "src/siusiu.ts", "src/runtime/verify.ts",
   ...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync(),
   "src/frontend/data/CMUDICT_LICENSE.txt", "src/frontend/data/compile_report.json",

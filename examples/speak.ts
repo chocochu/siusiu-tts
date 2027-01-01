@@ -1,12 +1,13 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { encodeWav, loadVoice, modelNames, sampleRate } from "#siusiu";
+import { encodeWav, loadVoice, modelNames, sampleRate, type Voice } from "#siusiu";
 
 const [voice, text, filename] = process.argv.slice(2);
+const known = (name: string): name is Voice => Object.hasOwn(modelNames, name);
 if (!voice || !text || process.argv.length > 5) {
   console.error('Usage: bun examples/speak.ts F "今日開會，記得帶 laptop。" [output.wav]');
   process.exitCode = 1;
-} else if (voice !== "F" && voice !== "M") {
-  console.error("Choose M or F.");
+} else if (!known(voice)) {
+  console.error("Choose F, M or M-micro.");
   process.exitCode = 1;
 } else {
   const output = filename ?? modelNames[voice] + ".wav";
@@ -18,7 +19,7 @@ if (!voice || !text || process.argv.length > 5) {
   } catch (error) {
     const failure: NodeJS.ErrnoException = error instanceof Error ? error : new Error(String(error));
     if (failure.code === "ENOENT" && failure.syscall === "open" && failure.path?.endsWith(".gguf")) {
-      console.error(`Missing voice. Copy ${modelNames[voice]}.gguf into runtime/.`);
+      console.error("Missing voice. Run `bun run build` first.");
     } else if (failure.code === "EEXIST") {
       console.error("File already exists. Choose a different output path.");
     } else {

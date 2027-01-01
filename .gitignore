@@ -2,10 +2,13 @@
 /runtime/
 /dist/
 *.gguf
+!/models/*.gguf
 *.safetensors
 *.pt
 *.wav
 !assets/examples/siusiu-f-micro.wav
 !assets/examples/siusiu-m-nano.wav
+!assets/examples/siusiu-m-micro.wav
 /node_modules/
+.vercel
 .DS_Store

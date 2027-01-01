@@ -81,7 +81,12 @@ Upstream and third-party notices:
      Cleaned of transcription markup, repairs, and incomplete fragments for offline prompt selection.
    - Mozilla Common Voice `yue` and `zh-HK` sentence-collector text prompts (CC0-1.0, text-only).
 
-5. Blood 0.0.26 runtime and standard library
+5. Website comparison recordings:
+   - site/audio/*-pica.mp3 are Koelony's published Pica samples, copied from
+     https://koelony.com/tts/ with silence trimmed, volume adjusted and re-encoded.
+     They are not covered by this project's license.
+
+6. Blood 0.0.26 runtime and standard library
    https://github.com/anomalyco/blood/blob/v0.0.26/THIRD-PARTY-NOTICES.md
 
 MIT License

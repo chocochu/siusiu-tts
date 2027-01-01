@@ -14,9 +14,12 @@
     "build": "bun scripts/build.ts",
     "package": "bun scripts/package.ts",
     "codegen": "bun contracts/codegen.ts",
-    "dev": "bun scripts/serve.ts"
+    "dev": "bunx --bun vite site",
+    "site": "bunx --bun vite build site",
+    "preview": "bunx --bun vite preview site"
   },
   "devDependencies": {
-    "@types/bun": "1.5.0"
+    "@types/bun": "1.5.0",
+    "vite": "8.4.6"
   }
 }
