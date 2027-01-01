@@ -22,7 +22,7 @@ Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` 
 From the repository root, use Bun 1.5.0 to save a WAV or start the [browser example](examples/index.html). Neither command needs a package install.
 
 ```sh
-bun examples/speak.mjs hk_f1 "今日開會，記得帶 laptop。" meeting.wav
+bun examples/speak.ts hk_f1 "今日開會，記得帶 laptop。" meeting.wav
 bun run dev
 ```
 
@@ -52,7 +52,7 @@ blood test
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The [build script](scripts/build.ts) checks the speech symbol contract, type-checks the [TypeScript wrapper](src/smolpica.ts) and generates `runtime/smolpica.mjs` and `runtime/smolpica.d.mts`. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
+The [build script](scripts/build.ts) checks the speech symbol contract and compiles the [TypeScript wrapper](src/smolpica.ts) and [browser worker](examples/worker.ts) into `runtime/smolpica.mjs`, `runtime/smolpica.d.mts` and `runtime/worker.mjs`. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
 
 Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in `runtime/` and native tools in `target/blood/`. Existing voice files stay in place. The native frontend prints pronunciation data. The `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
@@ -65,7 +65,7 @@ bun run package
 
 The [packager](scripts/package.ts) rebuilds the runtime, runs both test suites and writes the standalone HTML demo, runtime ZIP, source ZIP and `SHA256SUMS` to `dist/`. The runtime ZIP includes checksums for its individual files.
 
-To type-check the development scripts too, run `bun install --frozen-lockfile` once for Bun’s type definitions, then `bun check`.
+To type-check the whole project, including examples and tests, run `bun install --frozen-lockfile` once for Bun’s type definitions, then `bun check`.
 
 ## Scope and limitations
 

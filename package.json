@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "packageManager": "bun@1.5.0",
+  "imports": {
+    "#smolpica": {
+      "types": "./src/smolpica.ts",
+      "default": "./runtime/smolpica.mjs"
+    }
+  },
   "scripts": {
     "build": "bun scripts/build.ts",
     "package": "bun scripts/package.ts",

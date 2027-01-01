@@ -9,7 +9,7 @@ export const assets = [
   "hk_f1.gguf", "hk_m1.gguf", ...dictionaries,
 ];
 export const credits = ["LICENSE", "NOTICE", "CMUDICT_LICENSE.txt"];
-export const runtime = ["smolpica.mjs", "smolpica.d.mts", ...assets, ...credits];
+export const runtime = ["smolpica.mjs", "smolpica.d.mts", "worker.mjs", ...assets, ...credits];
 
 export async function build() {
   if (`bun@${Bun.version}` !== packageManager) {
@@ -31,6 +31,21 @@ export async function build() {
       await Bun.write("runtime/" + file.path, file);
     }
   }
+
+  // The hosted demo imports the same module that ships with the runtime.
+  const worker = await Bun.build({
+    entrypoints: ["examples/worker.ts"],
+    target: "browser",
+    format: "esm",
+    check: true,
+    plugins: [{
+      name: "runtime",
+      setup(builder) {
+        builder.onResolve({ filter: /^#smolpica$/ }, () => ({ path: "./smolpica.mjs", external: true }));
+      },
+    }],
+  });
+  await Bun.write("runtime/worker.mjs", worker.outputs[0]);
 
   for (const name of dictionaries) await Bun.write("runtime/" + name, Bun.file("src/frontend/data/" + name));
   for (const name of credits) {

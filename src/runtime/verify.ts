@@ -1,7 +1,32 @@
 #!/usr/bin/env bun
 // Inspect the WebAssembly runtime with a JSON request on stdin.
+type VerifyRequest = {
+  gguf_path: string;
+  ids?: number[];
+  stress?: number[];
+  voice?: number;
+  speed?: number;
+  pitch_shift?: number;
+  pitch_range?: number;
+  seed?: number;
+  noise?: number[] | null;
+  phase_white?: number[] | null;
+  durations?: number[] | null;
+};
+
+type Verifier = {
+  memory: WebAssembly.Memory;
+  __wasm_call_ctors?(): void;
+  blood_alloc(size: number, alignment: number): number;
+  blood_free(ptr: number, size: number): void;
+  smolpica_verify_json(
+    model: number, modelSize: number, request: number, requestSize: number,
+    output: number, capacity: number, length: number,
+  ): number;
+};
+
 const wasmPath = Bun.env.SMOLPICA_WASM || new URL("../../runtime/smolpica.wasm", import.meta.url);
-const req = await Bun.stdin.json();
+const req: VerifyRequest = await Bun.stdin.json();
 const ggufBytes = await Bun.file(req.gguf_path).bytes();
 const synthReq = {
   ids: req.ids ?? [],
@@ -19,10 +44,10 @@ const reqBuf = Buffer.from(JSON.stringify(synthReq), "utf8");
 const wasmBytes = await Bun.file(wasmPath).bytes();
 
 const { instance } = await WebAssembly.instantiate(wasmBytes, {});
-const e = instance.exports;
-if (typeof e.__wasm_call_ctors === "function") e.__wasm_call_ctors();
+const e = instance.exports as Verifier;
+e.__wasm_call_ctors?.();
 
-const allocCopy = (buf) => {
+const allocCopy = (buf: Uint8Array) => {
   if (buf.length === 0) return 0;
   const ptr = e.blood_alloc(buf.length, 16) >>> 0;
   if (!ptr) throw new Error(`blood_alloc(${buf.length}) failed`);

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { encodeWav, loadVoice, sampleRate } from "../runtime/smolpica.mjs";
+import { encodeWav, loadVoice, sampleRate } from "#smolpica";
 
-const read = name => Bun.file(`${import.meta.dir}/../runtime/${name}`).bytes();
+const read = (name: string) => Bun.file(`${import.meta.dir}/../runtime/${name}`).bytes();
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";
 
-for (const id of ["hk_f1", "hk_m1"]) {
+for (const id of ["hk_f1", "hk_m1"] as const) {
   test(id + " produces the published sample and recovers after bad inputs", async () => {
     const speak = await loadVoice(id, read);
     const first = speak(sentence);
@@ -35,7 +35,8 @@ test("loud transients leave headroom in the exported speech", async () => {
 });
 
 test("unknown and swapped voices are rejected before inference", async () => {
+  // @ts-expect-error JavaScript callers can still supply an unknown voice.
   await expect(loadVoice("unknown", read)).rejects.toThrow(/Choose/);
-  const swapped = name => read(name === "hk_f1.gguf" ? "hk_m1.gguf" : name);
+  const swapped = (name: string) => read(name === "hk_f1.gguf" ? "hk_m1.gguf" : name);
   await expect(loadVoice("hk_f1", swapped)).rejects.toThrow(/Wrong/);
 });

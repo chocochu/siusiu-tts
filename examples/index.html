@@ -140,7 +140,7 @@
     busy(true);
     try {
       if (!worker) {
-        worker = new Worker("./worker.mjs", { type: "module" });
+        worker = new Worker("../runtime/worker.mjs", { type: "module" });
         worker.onmessage = event => finish(event.data);
         worker.onerror = () => {
           worker.terminate();

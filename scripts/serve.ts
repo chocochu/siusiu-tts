@@ -2,7 +2,7 @@ import { runtime } from "./build.ts";
 
 // Only serve the demo and the files that ship with it.
 const files = new Set([
-  "examples/index.html", "examples/worker.mjs", "assets/icon.svg",
+  "examples/index.html", "assets/icon.svg",
   ...runtime.map(path => "runtime/" + path),
 ]);
 

@@ -34,7 +34,7 @@ function inline(page: string, pattern: string, value: string) {
 async function offlinePage(files: Files) {
   // A classic worker can run from a local file with an opaque origin.
   const { outputs } = await Bun.build({
-    entrypoints: ["examples/worker.mjs"],
+    entrypoints: ["runtime/worker.mjs"],
     target: "browser",
     format: "iife",
     define: { "import.meta.url": "self.location.href" },
@@ -44,14 +44,14 @@ async function offlinePage(files: Files) {
   const worker = `self.assets = ${JSON.stringify(data)};\n${await outputs[0].text()}`;
   const blob = `URL.createObjectURL(new Blob([${JSON.stringify(worker)}], {type: "text/javascript"}))`;
   let page = await Bun.file("examples/index.html").text();
-  page = inline(page, '"./worker.mjs", { type: "module" }', blob);
+  page = inline(page, '"../runtime/worker.mjs", { type: "module" }', blob);
   const icon = Buffer.from(await Bun.file("assets/icon.svg").arrayBuffer()).toString("base64");
   page = page.replaceAll("../assets/icon.svg", "data:image/svg+xml;base64," + icon);
   for (const path of credits) {
     const url = "data:text/plain;charset=utf-8;base64," + base64(path);
     page = inline(page, `href="../runtime/${path}"`, `download="${path}" href="${url}"`);
   }
-  if (/\.\.\/(assets|runtime|src)\/|\.\/worker\.mjs/.test(page)) throw new Error("Unresolved file in offline demo");
+  if (/\.\.\/(assets|runtime|src)\//.test(page)) throw new Error("Unresolved file in offline demo");
   return new TextEncoder().encode(page);
 }
 
@@ -64,13 +64,13 @@ const sources = [
   ".gitignore", "LICENSE", "NOTICE", "README.md", "bun.lock", "package.json", "tsconfig.json", "workspace.blood",
   "assets/icon.svg", "assets/examples/hk_f1.wav", "assets/examples/hk_m1.wav",
   "contracts/codegen.ts", "contracts/yue_l1_1.json",
-  "examples/index.html", "examples/speak.mjs", "examples/worker.mjs",
+  "examples/index.html", "examples/speak.ts", "examples/worker.ts",
   "scripts/build.ts", "scripts/package.ts", "scripts/serve.ts",
-  "src/smolpica.ts", "src/runtime/verify.mjs",
+  "src/smolpica.ts", "src/runtime/verify.ts",
   ...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync(),
   "src/frontend/data/CMUDICT_LICENSE.txt", "src/frontend/data/compile_report.json",
   ...dictionaries.map(path => "src/frontend/data/" + path),
-  "tests/runtime.test.mjs", "tests/fixtures/adversarial.txt",
+  "tests/runtime.test.ts", "tests/fixtures/adversarial.txt",
 ];
 
 const files = await read(runtime.map(path => "runtime/" + path));
