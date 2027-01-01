@@ -1,5 +1,4 @@
 /target/
-/runtime/
 /dist/
 *.gguf
 !/models/*.gguf

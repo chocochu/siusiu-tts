@@ -1,0 +1,1 @@
+../../src/frontend/data/CMUDICT_LICENSE.txt

@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "contracts/*.ts", "scripts/*.ts", "examples/*.ts", "tests/*.ts", "site/*.ts"]
+  "include": ["src/**/*.ts", "contracts/*.ts", "scripts/*.ts", "tests/*.ts", "site/*.ts"]
 }

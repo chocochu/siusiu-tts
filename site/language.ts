@@ -46,7 +46,6 @@ const cantonese: Record<string, string> = {
   "Too many speech tokens. Split the text into shorter sentences.": "太長喇，拆開做幾句短啲嘅啦。",
   "Synthesis failed. Try a shorter sentence.": "生成唔到，試吓短啲嘅句子啦。",
   "No usable audio was generated.": "生成唔到語音。",
-  "Open the example on localhost or over HTTPS.": "要用 HTTPS 或者 localhost 開呢個網頁先用到。",
 };
 
 const root = document.documentElement;

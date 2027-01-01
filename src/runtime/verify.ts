@@ -25,7 +25,7 @@ type Verifier = {
   ): number;
 };
 
-const wasmPath = Bun.env.SIUSIU_WASM || new URL("../../runtime/siusiu.wasm", import.meta.url);
+const wasmPath = Bun.env.SIUSIU_WASM || new URL("../../wasm/siusiu.wasm", import.meta.url);
 const req: VerifyRequest = await Bun.stdin.json();
 const ggufBytes = await Bun.file(req.gguf_path).bytes();
 const synthReq = {

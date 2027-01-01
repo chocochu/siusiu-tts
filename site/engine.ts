@@ -1,21 +1,21 @@
 /// <reference lib="dom" />
 
 export const sampleRate = 24000;
-export const modelNames = Object.freeze({
-  "F-micro": "siusiu-f-micro",
-  "M-micro": "siusiu-m-micro",
-  "M-nano": "siusiu-m-nano",
-});
-export type Voice = keyof typeof modelNames;
-
-const checksums: Record<Voice, string> = {
-  "F-micro": "d65b5af6fff32f8a00830995d7301c51d355f9f4009d48f9290b336a8442759c",
-  "M-micro": "a180267ad389dc478acea63e410060cef31054d3184cf739f2128aadaf3b4093",
-  "M-nano": "067f8aa40d3ad8c3deb5c40fe7a7ee44aebcbb105b734598487a71f85ce2b0c6",
+// Vite finds these files through the URLs. The offline page embeds them.
+const voices = {
+  "F-micro": new URL("../models/siusiu-f-micro.gguf", import.meta.url).href,
+  "M-micro": new URL("../models/siusiu-m-micro.gguf", import.meta.url).href,
+  "M-nano": new URL("../models/siusiu-m-nano.gguf", import.meta.url).href,
 };
+const shared = [
+  new URL("../wasm/siusiu.wasm", import.meta.url).href,
+  new URL("../wasm/yue_frontend.wasm", import.meta.url).href,
+  new URL("../src/frontend/data/yue_lexicon.bin.zlib", import.meta.url).href,
+  new URL("../src/frontend/data/en_cmudict.bin.zlib", import.meta.url).href,
+];
+export type Voice = keyof typeof voices;
 
 type Bytes = Uint8Array<ArrayBuffer>;
-type ReadFile = (name: string) => Bytes | Promise<Bytes>;
 type Block = [ptr: number, size: number];
 type Alloc = (size: number) => number;
 type Copy = (bytes: Uint8Array) => Block;
@@ -40,9 +40,9 @@ type Responses = {
   yue_frontend_process_json: Tokens;
 };
 
-async function fetchFile(name: string): Promise<Bytes> {
-  const response = await fetch(new URL(name, import.meta.url));
-  if (!response.ok) throw new Error("Could not load runtime/" + name + " (" + response.status + ")");
+async function read(url: string): Promise<Bytes> {
+  const response = await fetch(url).catch(() => undefined);
+  if (!response?.ok) throw new Error("Could not load the voice. Reload the page and try again.");
   return new Uint8Array(await response.arrayBuffer());
 }
 
@@ -133,17 +133,9 @@ function render({ wasm, handle }: Loaded<Modules["siusiu_load"]>, { ids, tones }
   });
 }
 
-/** Load once and reuse the returned function. read(name) supplies a Uint8Array. */
-export async function loadVoice(voice: Voice, read: ReadFile = fetchFile) {
-  if (!Object.hasOwn(modelNames, voice)) throw new Error("Choose F-micro, M-micro or M-nano.");
-  const [model, engine, frontend, yue, en] = await Promise.all([
-    modelNames[voice] + ".gguf", "siusiu.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
-  ].map(name => read(name)));
-  if (!globalThis.crypto?.subtle) throw new Error("Open the example on localhost or over HTTPS.");
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", model));
-  const hash = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
-  if (hash !== checksums[voice]) throw new Error("Wrong or damaged model file for " + voice + ".");
-
+/** Load once and reuse the returned function. */
+export async function loadVoice(voice: Voice) {
+  const [model, engine, frontend, yue, en] = await Promise.all([voices[voice], ...shared].map(read));
   const [tts, fe] = await Promise.all([
     instantiate(engine, "siusiu_load", model),
     instantiate(frontend, "yue_frontend_load", yue, en),

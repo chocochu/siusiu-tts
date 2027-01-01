@@ -10,6 +10,7 @@ const text = $<HTMLTextAreaElement>("textarea");
 const player = $<HTMLAudioElement>("#result audio");
 const download = $<HTMLAnchorElement>("#result a");
 const status = $("#status");
+const generate = $<HTMLButtonElement>("#generate");
 const examples = [text.value, "今日開會，記得帶 laptop。", "行完山之後，我哋去邊度食飯呀？", "Let's meet at the coffee shop."];
 let index = 0;
 let worker: Worker | undefined;
@@ -50,29 +51,36 @@ function finish({ wav, model, error }: { wav?: BlobPart; model?: string; error?:
 }
 
 function startWorker() {
-  // The offline page carries the worker and voices in a script tag. The hosted site serves them from runtime/.
+  // The offline page carries the worker, with the voices inside it, in a script tag.
   const embedded = document.querySelector("#worker")?.textContent;
   return embedded
     ? new Worker(URL.createObjectURL(new Blob([embedded], { type: "text/javascript" })))
-    : new Worker("./worker.mjs", { type: "module" });
+    : new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
 }
+
+function send(text?: string) {
+  if (!worker) {
+    worker = startWorker();
+    worker.onmessage = event => finish(event.data);
+    worker.onerror = () => {
+      worker?.terminate();
+      worker = undefined;
+      // A voice that fails to load early gets another try on submit.
+      if (generate.disabled) finish({ error: "Could not load the voice. Reload the page and try again." });
+    };
+  }
+  worker.postMessage({ voice: $<HTMLInputElement>("form input:checked").value, text });
+}
+
+// Start the download as soon as someone shows interest, so that less of it is left on submit.
+text.onfocus = form.onchange = () => send();
 
 form.onsubmit = event => {
   event.preventDefault();
   update();
-  const voice = $<HTMLInputElement>("form input:checked").value;
   busy(true);
   try {
-    if (!worker) {
-      worker = startWorker();
-      worker.onmessage = event => finish(event.data);
-      worker.onerror = () => {
-        worker?.terminate();
-        worker = undefined;
-        finish({ error: "Could not load the voice. Reload the page and try again." });
-      };
-    }
-    worker.postMessage({ voice, text: text.value });
+    send(text.value);
   } catch {
     finish({ error: "Could not load the voice. Reload the page and try again." });
   }

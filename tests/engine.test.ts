@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { encodeWav, loadVoice, modelNames, sampleRate } from "#siusiu";
+import { encodeWav, loadVoice, sampleRate } from "../site/engine.ts";
 
-const read = (name: string) => Bun.file(`${import.meta.dir}/../runtime/${name}`).bytes();
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";
 
 for (const [id, model] of [["F-micro", "siusiu-f-micro"], ["M-micro", "siusiu-m-micro"], ["M-nano", "siusiu-m-nano"]] as const) {
   test(model + " produces the published sample and recovers after bad inputs", async () => {
-    expect(modelNames[id]).toBe(model);
-    const speak = await loadVoice(id, read);
+    const speak = await loadVoice(id);
     const first = speak(sentence);
     const wav = encodeWav(first);
     const view = new DataView(wav.buffer);
@@ -28,16 +26,9 @@ for (const [id, model] of [["F-micro", "siusiu-f-micro"], ["M-micro", "siusiu-m-
 }
 
 test("loud transients leave headroom in the exported speech", async () => {
-  const speak = await loadVoice("F-micro", read);
+  const speak = await loadVoice("F-micro");
   const pcm = speak("請打 9123 4567。", 4);
   const peak = pcm.reduce((max, x) => Math.max(max, Math.abs(x)), 0);
   expect(peak).toBeGreaterThan(0.98);
   expect(peak).toBeLessThan(1);
-});
-
-test("unknown and swapped voices are rejected before inference", async () => {
-  // @ts-expect-error JavaScript callers can still supply an unknown voice.
-  await expect(loadVoice("unknown", read)).rejects.toThrow(/Choose/);
-  const swapped = (name: string) => read(name === "siusiu-f-micro.gguf" ? "siusiu-m-nano.gguf" : name);
-  await expect(loadVoice("F-micro", swapped)).rejects.toThrow(/Wrong/);
 });
