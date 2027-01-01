@@ -88,7 +88,7 @@ const sources = [
   "site/icon.svg", ...models.flatMap(model => [`models/${model}.gguf`, `assets/examples/${model}.wav`]),
   "contracts/codegen.ts", "contracts/yue_l1_1.json",
   "examples/speak.ts", "examples/worker.ts",
-  "scripts/build.ts", "scripts/package.ts",
+  "scripts/build.ts", "scripts/package.ts", "scripts/vercel.sh", "vercel.json",
   ...new Bun.Glob("site/*.{html,css,ts,png}").scanSync(), ...new Bun.Glob("site/audio/*.mp3").scanSync(),
   "src/siusiu.ts", "src/runtime/verify.ts",
   ...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync(),

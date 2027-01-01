@@ -69,7 +69,7 @@ bun run dev
 
 Open [127.0.0.1:8000](http://127.0.0.1:8000/). The browser synthesizes speech in a worker. It never sends your text to the server.
 
-`bun run site` builds the site into `dist/site/`, including everything in `runtime/`. Upload that folder to any static host with HTTPS. `bun run preview` serves the built copy locally.
+`bun run site` builds the site into `dist/site/`, including everything in `runtime/`. Upload that folder to any static host with HTTPS. `bun run preview` serves the built copy locally. Pushing to `main` updates [siusiu.chocology.dev](https://siusiu.chocology.dev), which Vercel builds with [`scripts/vercel.sh`](scripts/vercel.sh).
 
 ## Scope and limitations
 

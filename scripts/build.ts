@@ -13,7 +13,8 @@ export const assets = [
 export const credits = ["LICENSE", "NOTICE", "CMUDICT_LICENSE.txt"];
 export const runtime = ["siusiu.mjs", "siusiu.d.mts", "worker.mjs", ...assets, ...credits];
 
-export async function build() {
+/** The website needs only the WebAssembly modules. */
+export async function build({ web = false } = {}) {
   if (`bun@${Bun.version}` !== packageManager) {
     throw new Error(`Build with ${packageManager}, found bun@${Bun.version}`);
   }
@@ -58,8 +59,8 @@ export async function build() {
   }
   for (const [pkg, tool] of Object.entries(modules)) {
     await $`blood build ${pkg} --target wasm32-unknown-unknown --emit cdylib --release -o runtime/${pkg}.wasm`;
-    await $`blood build ${pkg}.cli.main --release -o target/blood/${tool}`;
+    if (!web) await $`blood build ${pkg}.cli.main --release -o target/blood/${tool}`;
   }
 }
 
-if (import.meta.main) await build();
+if (import.meta.main) await build({ web: process.argv.includes("--web") });
