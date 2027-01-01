@@ -52,8 +52,8 @@
     "ambiguous_simplified_phrases": 93,
     "unambiguous_s2t_chars": 3448,
     "skipped_ambiguous_s2t": 279,
-    "raw_bytes": 1028270,
-    "compressed_bytes": 573680
+    "raw_bytes": 814036,
+    "compressed_bytes": 308796
   },
   "en_cmudict": {
     "total_lines": 135166,
@@ -137,14 +137,14 @@
         "word": "'twas"
       }
     ],
-    "raw_bytes": 1475935,
-    "compressed_bytes": 744758
+    "raw_bytes": 1475945,
+    "compressed_bytes": 551928
   },
   "outputs": {
-    "yue_lexicon.bin.zlib": 573680,
-    "en_cmudict.bin.zlib": 744758,
-    "total_asset_bytes": 1318438,
-    "total_asset_mib": 1.2574,
+    "yue_lexicon.bin.zlib": 308796,
+    "en_cmudict.bin.zlib": 551928,
+    "total_asset_bytes": 860724,
+    "total_asset_mib": 0.8209,
     "budget_mib": 2.2
   }
 }

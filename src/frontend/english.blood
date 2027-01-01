@@ -7,52 +7,18 @@ pub struct CmuDict {
 }
 
 pub fn CmuDict.from_zlib(compressed: [u8]) -> CmuDict fails { LexiconError } {
-    let opts = std.compress.deflate.Options { max_out: 32_000_000, max_blocks: 1_000_000, size_hint: 3_000_000 }
-    let raw = try { std.compress.deflate.inflate_zlib(compressed, opts)? } catch {
-        e => fail LexiconError { message: "inflate en_cmudict.bin.zlib failed: $e" },
-    }
-    let raw_view = raw.view_of()
-    let r = std.bytes.Reader.new(raw_view)
-
-    let Some(magic) = r.take(4) else {
-        fail LexiconError { message: "en_cmudict truncated magic" }
-    }
-    if magic.len() != 4 || magic[0] != 'C' || magic[1] != 'M' || magic[2] != 'U' || magic[3] != 'E' {
-        fail LexiconError { message: "invalid en_cmudict magic" }
-    }
-    let version = read_u16_req(mut r)?
-    if version != 1 {
-        fail LexiconError { message: "unsupported en_cmudict version $version" }
-    }
-    let count = read_u32_req(mut r)?.to_u64()
+    let columns = read_columns(compressed, "CMUE", 3)?
+    let shared = std.bytes.Reader.new(columns[0].view_of())
+    let suffixes = std.bytes.Reader.new(columns[1].view_of())
+    let phones = std.bytes.Reader.new(columns[2].view_of())
     let entries: Map<str, Vec<u8>> = Map.new()
-    let prev: Vec<u8> = []
-
-    for _ in 0..count {
-        let shared = read_u8_req(mut r)?.to_u64()
-        let suf_len = read_u8_req(mut r)?.to_u64()
-        let ph_len = read_u8_req(mut r)?.to_u64()
-        let Some(suf) = r.take(suf_len) else {
-            fail LexiconError { message: "en_cmudict truncated suffix" }
-        }
-        let Some(ph) = r.take(ph_len) else {
-            fail LexiconError { message: "en_cmudict truncated phones" }
-        }
-        let word_bytes: Vec<u8> = Vec.with_capacity(shared + suf_len)
-        for j in 0..shared {
-            word_bytes.push(prev[j])
-        }
-        for j in 0..suf_len {
-            word_bytes.push(suf[j])
-        }
-        let word = try { std.text.from_utf8_slice(word_bytes.view_of())? } catch {
-            std.Malformed { .. } => fail LexiconError { message: "invalid ascii key in en_cmudict" },
-        }
-        let phones_vec = ph.to_vec()
-        entries.insert(move word, move phones_vec)
-        prev = move word_bytes
+    let word_bytes: Vec<u8> = []
+    while !shared.is_empty() {
+        let word = read_word(mut shared, mut suffixes, mut word_bytes)?
+        let codes: Vec<u8> = []
+        read_until(mut phones, 255, mut codes)?
+        entries.insert(move word, move codes)
     }
-
     CmuDict { entries }
 }
 

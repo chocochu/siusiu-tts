@@ -2,7 +2,7 @@
 
 # siusiu-tts
 
-Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser or Node.js. The smaller Q8 model is **1.30 MiB**. The two models, WebAssembly modules and dictionaries together are **5.72 MiB**.
+Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser or Node.js. The smaller Q8 model is **1.30 MiB**. The two models, WebAssembly modules and dictionaries together are **5.28 MiB**.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
