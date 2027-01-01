@@ -17,7 +17,7 @@ Open **`smolpica-tts-2.5.0.html`** from the release files in a browser with WebA
 
 ## Use the source
 
-Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. It creates a `runtime/` directory with the two Q8 models, two WebAssembly modules, two dictionaries, checksums and license files. These models and compiled modules are distributed separately from Git.
+Extract **`smolpica-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` directory contains the JavaScript module, TypeScript declarations, Q8 models, WebAssembly modules, dictionaries, checksums and licenses. The examples run directly from these files without a build step.
 
 With Node.js 22 or newer, run the following from the repository root. The example has no npm dependencies.
 
@@ -29,10 +29,10 @@ For the [browser example](examples/index.html), run `python3 -m http.server 8000
 
 ### JavaScript
 
-The [same module](src/smolpica.mjs) works on the web and in [Node](examples/speak.mjs). For a browser deployment, serve `src/smolpica.mjs` and the top-level `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
+The same module works on the web and in [Node](examples/speak.mjs). For a browser deployment, serve the `runtime/` directory on localhost or HTTPS. Load a voice once and reuse it for short utterances.
 
 ```js
-import { loadVoice, encodeWav } from "./src/smolpica.mjs";
+import { loadVoice, encodeWav } from "./runtime/smolpica.mjs";
 
 const speak = await loadVoice("hk_m1");
 const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
@@ -43,7 +43,7 @@ Keep the JavaScript loader, WebAssembly modules and GGUF files from the same rel
 
 ## Build and test
 
-The runtime is written in [Blood](https://github.com/anomalyco/blood). We tested the build with Blood 0.0.26. Python 3.10+ checks the speech symbol contract and packages the release. The contract check, Blood tests and build work without model files.
+Use Bun 1.5.0 for the [TypeScript wrapper](src/smolpica.ts) and [Blood](https://github.com/anomalyco/blood) 0.0.26 for the speech engine. Python 3.10+ checks the speech symbol contract and packages the release. These commands work without model files.
 
 ```sh
 python3 contracts/codegen.py --check
@@ -52,7 +52,9 @@ bash scripts/build.sh
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The build reads the Blood packages in [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/). It writes the WebAssembly modules, dictionaries and notices to the top-level `runtime/` directory and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+The [build script](scripts/build.sh) type-checks `src/smolpica.ts` and generates `runtime/smolpica.mjs` and `runtime/smolpica.d.mts`. Run `bun check` to check types alone.
+
+Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in `runtime/` and native tools in `target/blood/`. Existing voice files stay in place. The native frontend prints pronunciation data. The `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
 With `runtime/hk_f1.gguf` and `runtime/hk_m1.gguf` present, run the integration tests or rebuild the two downloads.
 
@@ -61,7 +63,7 @@ node --test tests/runtime.test.mjs
 python3 scripts/package.py
 ```
 
-The packager runs the integration tests and writes a standalone HTML demo and runtime ZIP to `dist/`. To check an extracted ZIP on macOS, run `shasum -a 256 -c runtime/SHA256SUMS` from the checkout root. On Linux use `sha256sum -c runtime/SHA256SUMS`.
+The packager rebuilds the runtime, runs the Node.js integration tests and writes a standalone HTML demo and runtime ZIP to `dist/`. To check an extracted ZIP on macOS, run `shasum -a 256 -c runtime/SHA256SUMS` from the checkout root. On Linux use `sha256sum -c runtime/SHA256SUMS`.
 
 ## Scope and limitations
 

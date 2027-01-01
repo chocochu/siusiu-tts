@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { encodeWav, loadVoice, sampleRate } from "../src/smolpica.mjs";
+import { encodeWav, loadVoice, sampleRate } from "../runtime/smolpica.mjs";
 
 const [voice, text, output = "speech.wav"] = process.argv.slice(2);
 if (!voice || !text || process.argv.length > 5) {

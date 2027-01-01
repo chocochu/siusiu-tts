@@ -1,26 +1,55 @@
-// Both single-speaker GGUFs use voice index 0. Their checked syllable policies differ.
+/// <reference lib="dom" />
+
 export const sampleRate = 24000;
+// Both single-speaker GGUFs use voice index 0. Their checked syllable policies differ.
 const models = {
   hk_m1: "bf1469a6c24c242800c0ff2bf634361d6ade0ecd12b4e88542722fbbfdd4e1ff",
   hk_f1: "64a8a843e994d27336a1c0752d439043de55eadbe381f37ab0575856c26581c1",
 };
 
-async function fetchFile(name) {
-  const response = await fetch(new URL("../runtime/" + name, import.meta.url));
+export type Voice = keyof typeof models;
+type Bytes = Uint8Array<ArrayBuffer>;
+type ReadFile = (name: string) => Bytes | Promise<Bytes>;
+type Block = [ptr: number, size: number];
+type Alloc = (size: number) => number;
+type Copy = (bytes: Uint8Array) => Block;
+
+type Heap = {
+  memory: WebAssembly.Memory;
+  blood_alloc(size: number, alignment: number): number;
+  blood_free(ptr: number, size: number): void;
+  __wasm_call_ctors?(): void;
+};
+
+// Blood passes byte slices as pointer/length pairs and opaque u64 handles as bigints.
+type Call = (handle: bigint, ...args: number[]) => number;
+type Modules = {
+  smolpica_load: { smolpica_synthesize_json: Call; smolpica_synthesize_pcm: Call };
+  yue_frontend_load: { yue_frontend_process_json: Call };
+};
+type Loaded<T> = { wasm: Heap & T; handle: bigint };
+type Tokens = { ids: number[]; tones: number[] };
+type Responses = {
+  smolpica_synthesize_json: { result: { voices: string[]; closure_policy: string } };
+  yue_frontend_process_json: Tokens;
+};
+
+async function fetchFile(name: string): Promise<Bytes> {
+  const response = await fetch(new URL(name, import.meta.url));
   if (!response.ok) throw new Error("Could not load runtime/" + name + " (" + response.status + ")");
   return new Uint8Array(await response.arrayBuffer());
 }
 
 // Keep only pointers across WASM calls. Growing memory invalidates typed-array views.
-function temporary(wasm, run) {
-  const blocks = [];
-  function alloc(size) {
+function temporary<T>(wasm: Heap, run: (alloc: Alloc, copy: Copy) => T): T {
+  const blocks: Block[] = [];
+  function alloc(size: number) {
     const ptr = wasm.blood_alloc(size, 16) >>> 0;
     if (!ptr) throw new Error("WebAssembly ran out of memory.");
     blocks.push([ptr, size]);
     return ptr;
   }
-  function copy(bytes) {
+  function copy(bytes: Uint8Array): Block {
     const ptr = alloc(bytes.byteLength);
     new Uint8Array(wasm.memory.buffer, ptr, bytes.byteLength).set(bytes);
     return [ptr, bytes.byteLength];
@@ -32,16 +61,20 @@ function temporary(wasm, run) {
   }
 }
 
-async function instantiate(bytes, entry, ...args) {
+async function instantiate<K extends keyof Modules>(
+  bytes: Bytes, entry: K, ...args: Bytes[]
+): Promise<Loaded<Modules[K]>> {
   const { instance } = await WebAssembly.instantiate(bytes);
-  const wasm = instance.exports;
+  const wasm = instance.exports as Heap & Modules[K] & Record<K, (...args: number[]) => bigint>;
   wasm.__wasm_call_ctors?.();
   const handle = temporary(wasm, (_, copy) => wasm[entry](...args.flatMap(copy)));
   if (handle === 0n) throw new Error(entry + " failed. Check the runtime files.");
   return { wasm, handle };
 }
 
-function query({ wasm, handle }, entry, text, ...params) {
+function query<K extends keyof Responses>(
+  { wasm, handle }: Loaded<Record<K, Call>>, entry: K, text: string, ...params: number[]
+): Responses[K] {
   return temporary(wasm, (alloc, copy) => {
     const input = copy(new TextEncoder().encode(text));
     const size = alloc(4);
@@ -64,7 +97,7 @@ function query({ wasm, handle }, entry, text, ...params) {
 // The v2.5 models allow 3,000 frames of 256 samples each.
 const maxSamples = 3000 * 256;
 
-function render({ wasm, handle }, { ids, tones }, seed) {
+function render({ wasm, handle }: Loaded<Modules["smolpica_load"]>, { ids, tones }: Tokens, seed: number) {
   if (ids.length > 512) throw new Error("Too many speech tokens. Split the text into shorter sentences.");
   return temporary(wasm, (alloc) => {
     const n = ids.length;
@@ -95,7 +128,7 @@ function render({ wasm, handle }, { ids, tones }, seed) {
 }
 
 /** Load once and reuse the returned function. read(name) supplies a Uint8Array. */
-export async function loadVoice(voice, read = fetchFile) {
+export async function loadVoice(voice: Voice, read: ReadFile = fetchFile) {
   if (!Object.hasOwn(models, voice)) throw new Error("Choose hk_m1 or hk_f1.");
   const [model, engine, frontend, yue, en] = await Promise.all([
     voice + ".gguf", "smolpica.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
@@ -114,7 +147,7 @@ export async function loadVoice(voice, read = fetchFile) {
   if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice) {
     throw new Error("Unexpected model metadata.");
   }
-  return function speak(text, seed = 0) {
+  return function speak(text: string, seed = 0) {
     if (typeof text !== "string" || !text.trim()) throw new Error("Enter some text first.");
     if (text.length > 2048) throw new Error("Split the text into shorter sentences.");
     const input = query(fe, "yue_frontend_process_json", text.trim(), policy);
@@ -123,10 +156,10 @@ export async function loadVoice(voice, read = fetchFile) {
 }
 
 /** Convert the speech samples to a mono 16-bit PCM WAV. */
-export function encodeWav(pcm) {
+export function encodeWav(pcm: Float32Array) {
   const bytes = new Uint8Array(44 + pcm.length * 2);
   const view = new DataView(bytes.buffer);
-  const tag = (offset, text) => bytes.set(new TextEncoder().encode(text), offset);
+  const tag = (offset: number, text: string) => bytes.set(new TextEncoder().encode(text), offset);
   tag(0, "RIFF");
   view.setUint32(4, bytes.length - 8, true);
   tag(8, "WAVEfmt ");

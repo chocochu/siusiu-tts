@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { encodeWav, loadVoice, sampleRate } from "../src/smolpica.mjs";
+import { encodeWav, loadVoice, sampleRate } from "../runtime/smolpica.mjs";
 
 const read = name => readFile(new URL("../runtime/" + name, import.meta.url));
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";

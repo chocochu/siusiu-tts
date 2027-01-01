@@ -34,15 +34,22 @@ def inline(source, pattern, replacement):
 def portable_page(files):
     # Inline only local code and data so a file:// page needs no server or network.
     page = (ROOT / "examples/index.html").read_text(encoding="utf-8")
-    worker = (ROOT / "examples/worker.mjs").read_text(encoding="utf-8")
-    module = (ROOT / "src/smolpica.mjs").read_text(encoding="utf-8")
-    # Classic blob workers also run when a browser gives local files an opaque origin.
-    module = module.replace("export ", "").replace("import.meta.url", "self.location.href")
-    worker = inline(worker, 'import { encodeWav, loadVoice } from "../src/smolpica.mjs";', module)
-    worker = inline(worker, "loadVoice(voice)", "loadVoice(voice, readFile)")
+    # Bundle the same ES module into a classic worker for local files with opaque origins.
     assets = {name: b64(files[name]) for name in ASSETS}
-    worker += f"\nconst assets = {json.dumps(assets)};\n"
-    worker += "function readFile(name) { return Uint8Array.from(atob(assets[name]), c => c.charCodeAt(0)); }"
+    worker = f"self.assets = {json.dumps(assets)};\n"
+    worker += subprocess.check_output(
+        [
+            "bun",
+            "build",
+            "examples/worker.mjs",
+            "--target=browser",
+            "--format=iife",
+            "--define",
+            "import.meta.url=self.location.href",
+        ],
+        cwd=ROOT,
+        encoding="utf-8",
+    )
     blob = "URL.createObjectURL(new Blob([" + json.dumps(worker) + '], {type: "text/javascript"}))'
     page = inline(page, '"./worker.mjs", { type: "module" }', blob)
     page = page.replace(
@@ -57,14 +64,10 @@ def portable_page(files):
 
 
 def main():
+    subprocess.run(["bash", "scripts/build.sh"], cwd=ROOT, check=True)
     subprocess.run(["node", "--test", "tests/runtime.test.mjs"], cwd=ROOT, check=True)
-    files = {name: (ROOT / "runtime" / name).read_bytes() for name in (*ASSETS, *CREDITS)}
-    for name, data in files.items():
-        if name.endswith((".wasm", ".gguf")):
-            continue
-        directory = ROOT if name in {"LICENSE", "NOTICE"} else ROOT / "src/frontend/data"
-        if data != (directory / name).read_bytes():
-            raise ValueError(f"Stale {name}. Rebuild the runtime first.")
+    names = ("smolpica.mjs", "smolpica.d.mts", *ASSETS, *CREDITS)
+    files = {name: (ROOT / "runtime" / name).read_bytes() for name in names}
     page = portable_page(files)
     checksums = "".join(f"{hashlib.sha256(data).hexdigest()}  runtime/{name}\n" for name, data in files.items())
     DIST.mkdir(exist_ok=True)
