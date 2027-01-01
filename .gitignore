@@ -1,4 +1,5 @@
 /target/
+/src/frontend/data_generated.blood
 /dist/
 *.gguf
 !/models/*.gguf

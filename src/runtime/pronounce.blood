@@ -1,5 +1,5 @@
 // Native CLI for Blood `yue_frontend` (`--batch-jsonl`, `--text`, `--data-dir`, `--closure-policy`).
-namespace yue_frontend.cli
+namespace siusiu.pronounce
 
 @derive(std.Json)
 priv struct BatchInput {

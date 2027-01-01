@@ -8,6 +8,16 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="./icon.svg">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <meta name="description" content="Hong Kong Cantonese text to speech with English mixed in. Runs on your device. Compare it with the model it learned from.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="siusiu-tts">
+  <meta property="og:url" content="https://siusiu.chocology.dev/">
+  <meta property="og:title" content="Cantonese text to speech">
+  <meta property="og:description" content="Write in Hong Kong Cantonese, English, or a mix of both. Runs on your device.">
+  <meta property="og:image" content="https://siusiu.chocology.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="siusiu-tts. Cantonese text to speech.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -15,6 +25,7 @@
   <header>
     <div class="brand"><img src="./icon.svg" alt="" width="32" height="32">siusiu-tts</div>
     <div class="links">
+      <a data-t href="#download">Download</a>
       <button id="language" type="button" lang="zh-HK">廣東話</button>
       <a href="https://github.com/chocochu/siusiu-tts" aria-label="GitHub">
         <svg width="24" height="24" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27s-1.36.09-2 .27c-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
@@ -68,6 +79,38 @@
     </table>
     <p id="compare-status" role="status"></p>
     <p class="note" data-t>None of these sentences were used in training. We matched the volume of every clip. Sizes are for the model files only.</p>
+  </section>
+  <section id="download" aria-labelledby="download-title">
+    <h2 id="download-title" data-t>Download</h2>
+    <p data-t>Use siusiu in your own app, in any language that can run WebAssembly. You need one voice and the engine.</p>
+    <h3 data-t>Voices</h3>
+    <ul class="files">
+      <li>
+        <div><strong id="file-f-micro">F-micro</strong><small><span data-t>Female</span> · 2.6 MB</small></div>
+        <a class="primary" id="get-f-micro" aria-labelledby="get-f-micro file-f-micro" href="https://github.com/chocochu/siusiu-tts/raw/main/models/siusiu-f-micro.gguf" download data-t>Download</a>
+      </li>
+      <li>
+        <div><strong id="file-m-micro">M-micro</strong><small><span data-t>Male</span> · 2.6 MB</small></div>
+        <a class="primary" id="get-m-micro" aria-labelledby="get-m-micro file-m-micro" href="https://github.com/chocochu/siusiu-tts/raw/main/models/siusiu-m-micro.gguf" download data-t>Download</a>
+      </li>
+      <li>
+        <div><strong id="file-m-nano">M-nano</strong><small><span data-t>Male</span> · 1.4 MB</small></div>
+        <a class="primary" id="get-m-nano" aria-labelledby="get-m-nano file-m-nano" href="https://github.com/chocochu/siusiu-tts/raw/main/models/siusiu-m-nano.gguf" download data-t>Download</a>
+      </li>
+    </ul>
+    <h3 data-t>Engine</h3>
+    <ul class="files">
+      <li>
+        <div><strong id="file-engine">siusiu.wasm</strong><small><span data-t>Turns text into audio, with Cantonese and English dictionaries built in</span> · 1.5 MB</small></div>
+        <a id="get-engine" aria-labelledby="get-engine file-engine" href="https://github.com/chocochu/siusiu-tts/raw/main/wasm/siusiu.wasm" download data-t>Download</a>
+      </li>
+    </ul>
+    <h3 data-t>How to use them</h3>
+    <ol>
+      <li data-t>Load a voice into siusiu.wasm.</li>
+      <li data-t>Give it your text. It returns 24 kHz mono audio.</li>
+    </ol>
+    <p><a data-t href="https://github.com/chocochu/siusiu-tts#use-the-files">Full instructions</a></p>
   </section>
   <section id="training" aria-labelledby="training-title">
     <h2 id="training-title" data-t>How we trained siusiu</h2>

@@ -22,6 +22,17 @@ const cantonese: Record<string, string> = {
   "Cantonese into English": "廣東話轉英文",
   "The sentences and Pica’s recordings are from": "句子同 Pica 嘅錄音嚟自",
   ", in a different speaker’s voice.": "，Pica 用嘅係另一把聲。",
+  "Download": "下載",
+  "Use siusiu in your own app, in any language that can run WebAssembly. You need one voice and the engine.": "喺你自己嘅 app 用 siusiu，用邊種程式語言都得，行到 WebAssembly 就可以。你需要一把聲，同埋個引擎。",
+  "Voices": "聲線",
+  "Female": "女聲",
+  "Male": "男聲",
+  "Engine": "引擎",
+  "Turns text into audio, with Cantonese and English dictionaries built in": "將文字轉做聲音，內置廣東話同英文字典",
+  "How to use them": "點樣用",
+  "Load a voice into siusiu.wasm.": "將一把聲載入 siusiu.wasm。",
+  "Give it your text. It returns 24 kHz mono audio.": "將文字交畀佢，佢會畀返 24 kHz 單聲道嘅聲音你。",
+  "Full instructions": "完整說明",
   "How we trained siusiu": "siusiu 係點訓練出嚟",
   "We designed one female and one male voice with AI, then had Pica read thousands of sentences in each. After removing misread clips, we trained siusiu on the remaining 16 hours of speech. No human voice recordings went into training.":
     "我哋用 AI 設計咗一把女聲同一把男聲，再叫 Pica 用每把聲讀幾千句。剔走讀錯嘅錄音之後，就用剩低嗰 16 個鐘嘅語音訓練 siusiu。訓練冇用過真人錄音。",
@@ -45,7 +56,6 @@ const cantonese: Record<string, string> = {
   "Enter a short sentence in Cantonese or English.": "打一句短啲嘅廣東話或者英文啦。",
   "Too many speech tokens. Split the text into shorter sentences.": "太長喇，拆開做幾句短啲嘅啦。",
   "Synthesis failed. Try a shorter sentence.": "生成唔到，試吓短啲嘅句子啦。",
-  "No usable audio was generated.": "生成唔到語音。",
 };
 
 const root = document.documentElement;

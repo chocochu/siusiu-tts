@@ -34,6 +34,11 @@ pub fn YueFrontend.from_zlib(yue_zlib: [u8], cmu_zlib: [u8]) -> YueFrontend fail
     YueFrontend { lexicon, cmudict }
 }
 
+/// Load the dictionaries built into the program.
+pub fn YueFrontend.builtin() -> YueFrontend fails { LexiconError } {
+    YueFrontend.from_zlib(YUE_LEXICON, EN_CMUDICT)?
+}
+
 priv fn is_cjk_ideograph(cp: u32) -> bool {
     (cp >= 0x3400 && cp <= 0x4DBF)
         || (cp >= 0x4E00 && cp <= 0x9FFF)

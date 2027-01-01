@@ -4,38 +4,29 @@
 
 Hong Kong Cantonese text to speech with English code-switching. The voices run locally, in a browser or anywhere else that runs WebAssembly.
 
-The three Q8 model files total **6.27 MiB** on disk, or **7.77 MiB** with the shared WebAssembly modules and dictionaries.
+The three Q8 model files total **6.27 MiB** on disk, or **7.70 MiB** with the shared engine.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
-| Voice | Q8 model | Raw GGUF size | With shared files | Sample |
+| Voice | Q8 model | Raw GGUF size | With engine | Sample |
 | --- | --- | ---: | ---: | --- |
-| `F-micro` · Female | [`siusiu-f-micro.gguf`](models/siusiu-f-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
-| `M-micro` · Male | [`siusiu-m-micro.gguf`](models/siusiu-m-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.65 s](assets/examples/siusiu-m-micro.wav) |
-| `M-nano` · Male | [`siusiu-m-nano.gguf`](models/siusiu-m-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
+| `F-micro` · Female | [`siusiu-f-micro.gguf`](models/siusiu-f-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.91 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `M-micro` · Male | [`siusiu-m-micro.gguf`](models/siusiu-m-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.91 MiB | [WAV · 2.65 s](assets/examples/siusiu-m-micro.wav) |
+| `M-nano` · Male | [`siusiu-m-nano.gguf`](models/siusiu-m-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.73 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
 
-The voices share two WebAssembly modules and **0.82 MiB** of compressed Cantonese and English dictionaries.
+The voices share one WebAssembly engine, which includes **0.82 MiB** of compressed Cantonese and English dictionaries.
 
 **[Try it in your browser](https://siusiu.chocology.dev)**
 
 ## Use the files
 
-Download a voice from the table above and these four shared files:
+Download a voice from the table above and [`siusiu.wasm`](wasm/siusiu.wasm), which turns text into audio and has the dictionaries built in. Take both from the same commit.
 
-| File | Purpose |
-| --- | --- |
-| [`yue_frontend.wasm`](wasm/yue_frontend.wasm) | Turns text into speech tokens |
-| [`yue_lexicon.bin.zlib`](src/frontend/data/yue_lexicon.bin.zlib) | Cantonese dictionary |
-| [`en_cmudict.bin.zlib`](src/frontend/data/en_cmudict.bin.zlib) | English dictionary |
-| [`siusiu.wasm`](wasm/siusiu.wasm) | Turns speech tokens into audio |
+1. Instantiate `siusiu.wasm`, which has no imports, and call `__wasm_call_ctors` once.
+2. Pass the voice to `siusiu_load`. It returns a handle, or `0` if it fails. Reuse the handle for every sentence.
+3. Pass the handle and your text to `siusiu_speak`, with speed `1`, pitch shift `0`, pitch range `1` and any seed. It writes 24 kHz mono float samples.
 
-Take all the files from the same commit. The WebAssembly modules have no imports. Call `__wasm_call_ctors` once after instantiating each one.
-
-1. Pass both dictionaries to `yue_frontend_load` and the voice to `siusiu_load`. Each returns a handle, or `0` if it fails.
-2. Pass your text to `yue_frontend_process_json`. Use policy `0` for `F-micro` and `M-micro`, and `1` for `M-nano`. It writes JSON with `ids` and `tones`.
-3. Pass `ids` and `tones` to `siusiu_synthesize_pcm` as 32-bit integers, with voice `0`, speed `1`, pitch shift `0` and pitch range `1`. It writes 24 kHz mono float samples.
-
-Pass each array as a pointer and a length. Reserve memory with `blood_alloc(size, 16)` and release it with `blood_free(pointer, size)`. Calls can grow the memory, so create new views after each one. The exports in [the frontend](src/frontend/wasm.blood) and [the speech engine](src/runtime/wasm.blood) document every argument and return code. The website's [`engine.ts`](site/engine.ts) is a working example.
+Pass text, voices and output buffers as a pointer and a length. Reserve memory with `blood_alloc(size, 16)` and release it with `blood_free(pointer, size)`. Calls can grow the memory, so create new views after each one. [The exports](src/runtime/wasm.blood) document every argument and return code. The website's [`engine.ts`](site/engine.ts) is a working example.
 
 ## Build and test
 
@@ -49,7 +40,7 @@ target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 
 The [build script](scripts/build.ts) checks the speech symbol contract. After editing [the contract](contracts/yue_l1_1.json), run `bun run codegen` to regenerate both Blood files. Use `bun run codegen --check` to check them without writing.
 
-Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into WebAssembly modules in [`wasm/`](wasm/) and native tools in `target/blood/`. Commit the rebuilt modules with your source changes, because the website uses them as they are. The native frontend prints pronunciation data. The `siusiu-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+Blood compiles [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/) into [`siusiu.wasm`](wasm/siusiu.wasm) and native tools in `target/blood/`. Commit the rebuilt file with your source changes, because the website uses it as it is. The native frontend prints pronunciation data. The `siusiu-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
 After building, run the integration tests or package the full release.
 
@@ -59,7 +50,7 @@ bun test
 bun run package
 ```
 
-The [packager](scripts/package.ts) rebuilds the modules, runs both test suites and writes the standalone HTML demo, source ZIP and `SHA256SUMS` to `dist/`.
+The [packager](scripts/package.ts) rebuilds the engine, runs both test suites and writes the standalone HTML demo, source ZIP and `SHA256SUMS` to `dist/`.
 
 To type-check the whole project, including the site and tests, run `bun check` after installing packages.
 
@@ -81,7 +72,7 @@ Open [127.0.0.1:8000](http://127.0.0.1:8000/). The browser synthesizes speech in
 - The [frontend](src/frontend/text.blood) converts Cantonese and English text into speech tokens. The [acoustic model](src/runtime/model.blood) and [vocoder](src/runtime/audio.blood) turn those tokens into audio. Both packages use the [same 136-symbol contract](contracts/yue_l1_1.json).
 - Each call supports up to 512 speech tokens and 3,000 acoustic frames (32 seconds). Split longer passages at sentence boundaries.
 - Listen back to names, telephone numbers, floor labels and mixed time formats. For example, spelling out a number digit by digit can prevent it being read as a single quantity.
-- Samples can exceed full scale. Check the peak before converting to an integer format. The website scales the whole utterance down if it exceeds 0.99.
+- The engine turns the whole utterance down if its peak exceeds 0.99, so samples stay within full scale.
 
 ## How we trained the voices
 

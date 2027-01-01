@@ -1,13 +1,5 @@
 Package {
     name: "yue_frontend"
-    entry: "yue_frontend.cli.main"
-    caps: [.Fs, .Env, .Stdio]
-    test_caps: [.Fs, .Env, .Stdio]
-    ffi: Ffi {
-        symbols: [
-            "yue_frontend_load"
-            "yue_frontend_free"
-            "yue_frontend_process_json"
-        ]
-    }
+    caps: []
+    test_caps: [.Fs]
 }

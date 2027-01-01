@@ -114,46 +114,110 @@ priv fn run_model_json(model: siusiu.Model, req_bytes: [u8]) -> (bool, str) {
     }
 }
 
-/// Load a GGUF model once into an opaque handle (`0` on error).
+priv struct Speaker {
+    model: siusiu.Model
+    frontend: yue_frontend.YueFrontend
+    policy: yue_frontend.ClosurePolicy
+}
+
+priv fn load_speaker(gguf_bytes: [u8]) -> Option<Speaker> {
+    let model = try { siusiu.Model.from_bytes(gguf_bytes)? } catch {
+        siusiu.GgufError { .. } => return .None,
+    }
+    let frontend = try { yue_frontend.YueFrontend.builtin()? } catch {
+        yue_frontend.LexiconError { .. } => return .None,
+    }
+    let name = model.config.closure_policy.clone() ?? return .None
+    let policy = yue_frontend.parse_closure_policy(name) ?? return .None
+    .Some(Speaker { model: move model, frontend: move frontend, policy })
+}
+
+/// Load a GGUF voice once and return an opaque handle (`0` on error).
 @export("siusiu_load")
 pub fn siusiu_load(gguf_bytes: [u8]) -> u64 {
-    let res = try siusiu.Model.from_bytes(gguf_bytes)
-    match move res {
-        .Ok(model) => {
-            match std.hot.try_box_new(move model) {
+    match load_speaker(gguf_bytes) {
+        .Some(speaker) => {
+            match std.hot.try_box_new(move speaker) {
                 .Ok(h) => h,
                 .Err(_) => 0,
             }
         },
-        .Err(_) => 0,
+        .None => 0,
     }
 }
 
-/// Free a previously loaded model handle (`1` if freed, `0` if invalid).
+/// Free a previously loaded voice (`1` if freed, `0` if invalid).
 @export("siusiu_free")
 pub fn siusiu_free(handle: u64) -> u32 {
-    if std.hot.try_box_drop<siusiu.Model>(handle) { 1 } else { 0 }
+    if std.hot.try_box_drop<Speaker>(handle) { 1 } else { 0 }
 }
 
-/// Synthesize on a previously loaded model handle (JSON request/response).
-@export("siusiu_synthesize_json")
-pub fn siusiu_synthesize_json(
-    handle: u64,
-    req_json: [u8],
-    mut out_buf: [u8],
-    mut out_len: u32,
-) -> i32 {
-    let opt = std.hot.try_with_box<siusiu.Model, (bool, str)>(handle) { model =>
-        run_model_json(model, req_json)
+priv const MAX_TOKENS: u64 = 512
+
+/// Return audio or a `siusiu_speak` error code.
+priv fn speak(speaker: Speaker, text: str, opts: siusiu.SynthOptions) -> Result<Vec<f32>, i32> {
+    let spoken = try { speaker.frontend.process(text, speaker.policy)? } catch {
+        yue_frontend.ValidationError { .. } => return .Err(-2),
     }
-    match opt {
-        .Some((ok, json_str)) => {
-            let rc = write_bytes(std.bytes.of_str(json_str).view_of(), mut out_buf, mut out_len)
-            if rc != 0 { rc } else if ok { 0 } else { -2 }
-        },
-        .None => {
-            out_len = 0
-            -1
+    let n = spoken.ids.len()
+    if n > MAX_TOKENS { return .Err(-4) }
+    let ids: Vec<u64> = Vec.with_capacity(n)
+    let tones: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        ids.push(spoken.ids[i].to_u64())
+        tones.push(spoken.tones[i].to_u64())
+    }
+    let pair = try { speaker.model.stages(ids.view_of(), tones.view_of(), opts, .None, .None, .None)? } catch {
+        siusiu.GgufError { .. } => return .Err(-5),
+    }
+    let out = move pair.0
+    let audio = move out.audio
+    let peak: f32 = 0.0
+    for i in 0..audio.len() {
+        let x = audio[i].abs()
+        if !x.is_finite() { return .Err(-5) }
+        if x > peak { peak = x }
+    }
+    if peak == 0.0 { return .Err(-5) }
+    // Apply one gain to the whole utterance only when it approaches full scale.
+    if peak.to_f64() > 0.99 {
+        let gain = 0.99 / peak.to_f64()
+        for i in 0..audio.len() { audio[i] = (audio[i].to_f64() * gain).to_f32() }
+    }
+    .Ok(move audio)
+}
+
+/// Speak UTF-8 Cantonese, English or mixed `text` with a loaded voice.
+/// Use `speed` 1, `pitch_shift` 0 and `pitch_range` 1 for the natural voice. `seed` varies the noise.
+/// Writes 24 kHz mono samples into `out_pcm` and their count into `out_samples`. The longest result is 768,000 samples.
+/// Returns: `0` ok, `-1` invalid handle, `-2` unreadable text, `-3` `out_pcm` too small (check `out_samples`),
+/// `-4` text too long, `-5` synthesis error.
+@export("siusiu_speak")
+pub fn siusiu_speak(
+    handle: u64,
+    text: [u8],
+    speed: f32,
+    pitch_shift: f32,
+    pitch_range: f32,
+    seed: u32,
+    mut out_pcm: [f32],
+    mut out_samples: u32,
+) -> i32 {
+    out_samples = 0
+    let input = try { std.text.from_utf8_slice(text)? } catch {
+        std.Malformed { .. } => return -2,
+    }
+    let opts = siusiu.SynthOptions { voice: 0, speed, pitch_shift, pitch_range, seed }
+    let spoken = std.hot.try_with_box<Speaker, Result<Vec<f32>, i32>>(handle) { speaker => speak(speaker, input, opts) }
+    match spoken {
+        .None => -1,
+        .Some(.Err(code)) => code,
+        .Some(.Ok(audio)) => {
+            let n = audio.len()
+            out_samples = n.to_u32()
+            if n > out_pcm.len() { return -3 }
+            for i in 0..n { out_pcm[i] = audio[i] }
+            0
         },
     }
 }
@@ -176,92 +240,4 @@ pub fn siusiu_verify_json(
     let pair = run_model_json(model, req_json)
     let rc = write_bytes(std.bytes.of_str(pair.1).view_of(), mut out_buf, mut out_len)
     if rc != 0 { rc } else if pair.0 { 0 } else { -2 }
-}
-
-/// Zero-JSON raw float32 PCM synthesis on a previously loaded model handle.
-/// Pass `(NULL, 0)` for `durations_override` to use predicted durations.
-/// Writes 24 kHz float32 samples into `out_pcm`, total sample count into `out_samples`,
-/// and per-token frame durations into `out_durations` (if `out_durations.len() >= ids.len()`).
-/// Returns: `0` ok, `-1` invalid handle, `-2` synthesis error, `-3` `out_pcm` too small (check `out_samples`).
-@export("siusiu_synthesize_pcm")
-pub fn siusiu_synthesize_pcm(
-    handle: u64,
-    ids: [u32],
-    stress: [u32],
-    durations_override: [u32],
-    voice: u32,
-    speed: f32,
-    pitch_shift: f32,
-    pitch_range: f32,
-    seed: u32,
-    mut out_pcm: [f32],
-    mut out_samples: u32,
-    mut out_durations: [u32],
-) -> i32 {
-    let ids64: Vec<u64> = Vec.with_capacity(ids.len())
-    for i in 0..ids.len() {
-        ids64.push(ids[i].to_u64())
-    }
-    let stress64: Vec<u64> = Vec.with_capacity(stress.len())
-    for i in 0..stress.len() {
-        stress64.push(stress[i].to_u64())
-    }
-    let dur_opt: Option<Vec<u64>> = if !durations_override.is_empty() {
-        let dv: Vec<u64> = Vec.with_capacity(durations_override.len())
-        for i in 0..durations_override.len() {
-            dv.push(durations_override[i].to_u64())
-        }
-        .Some(move dv)
-    } else {
-        .None
-    }
-    let opts = siusiu.SynthOptions {
-        voice: voice.to_u64(),
-        speed,
-        pitch_shift,
-        pitch_range,
-        seed,
-    }
-    let opt = std.hot.try_with_box<siusiu.Model, Option<siusiu.SynthOutput>>(handle) { model =>
-        try {
-            let pair = model.stages(
-                ids64.view_of(),
-                stress64.view_of(),
-                opts,
-                .None,
-                .None,
-                dur_opt,
-            )?
-            .Some(move pair.0)
-        } catch {
-            siusiu.GgufError { .. } => .None,
-        }
-    }
-    match opt {
-        .None => {
-            out_samples = 0
-            -1
-        },
-        .Some(.None) => {
-            out_samples = 0
-            -2
-        },
-        .Some(.Some(out)) => {
-            let n_samples = out.audio.len()
-            out_samples = n_samples.to_u32()
-            let n_durs = out.durations.len()
-            if out_durations.len() >= n_durs {
-                for i in 0..n_durs {
-                    out_durations[i] = out.durations[i].to_u32()
-                }
-            }
-            if n_samples > out_pcm.len() {
-                return -3
-            }
-            for i in 0..n_samples {
-                out_pcm[i] = out.audio[i]
-            }
-            0
-        },
-    }
 }

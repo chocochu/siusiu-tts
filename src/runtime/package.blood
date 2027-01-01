@@ -1,6 +1,7 @@
 Package {
     name: "siusiu"
     entry: "siusiu.cli.main"
+    deps: [Dep { name: "yue_frontend", source: .Path { path: "../frontend" } }]
     caps: [.Fs, .Env, .Stdio]
     test_caps: [.Fs, .Env, .Stdio]
     ffi: Ffi {
@@ -8,8 +9,7 @@ Package {
             "siusiu_load"
             "siusiu_free"
             "siusiu_verify_json"
-            "siusiu_synthesize_json"
-            "siusiu_synthesize_pcm"
+            "siusiu_speak"
         ]
     }
 }

@@ -79,12 +79,12 @@ await $`${process.execPath} test ./tests`;
 // Include only public sources and fixtures, even in a checkout with local build outputs.
 const sources = [
   ".gitignore", "LICENSE", "NOTICE", "README.md", "bun.lock", "package.json", "tsconfig.json", "workspace.blood",
-  ...["models/*.gguf", "wasm/*.wasm", "assets/examples/*.wav"].flatMap(files => [...new Bun.Glob(files).scanSync()]),
+  ...["models/*.gguf", "wasm/siusiu.wasm", "assets/examples/*.wav"].flatMap(files => [...new Bun.Glob(files).scanSync()]),
   "contracts/codegen.ts", "contracts/yue_l1_1.json",
   "scripts/build.ts", "scripts/package.ts", "vercel.json",
   ...new Bun.Glob("site/*.{html,css,ts,png,svg}").scanSync(), ...new Bun.Glob("site/audio/*.mp3").scanSync(),
-  ...Object.keys(credits).map(name => "site/public/" + name), "src/runtime/verify.ts",
-  ...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync(),
+  ...Object.keys(credits).map(name => "site/public/" + name), "site/public/og.png", "src/runtime/verify.ts",
+  ...[...new Bun.Glob("src/{frontend,runtime}/*.blood").scanSync()].filter(path => !path.endsWith("/data_generated.blood")),
   "src/frontend/data/CMUDICT_LICENSE.txt", "src/frontend/data/compile_report.json",
   "src/frontend/data/en_cmudict.bin.zlib", "src/frontend/data/yue_lexicon.bin.zlib",
   "tests/engine.test.ts", "tests/fixtures/adversarial.txt",

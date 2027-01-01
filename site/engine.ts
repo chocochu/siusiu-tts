@@ -7,12 +7,7 @@ const voices = {
   "M-micro": new URL("../models/siusiu-m-micro.gguf", import.meta.url).href,
   "M-nano": new URL("../models/siusiu-m-nano.gguf", import.meta.url).href,
 };
-const shared = [
-  new URL("../wasm/siusiu.wasm", import.meta.url).href,
-  new URL("../wasm/yue_frontend.wasm", import.meta.url).href,
-  new URL("../src/frontend/data/yue_lexicon.bin.zlib", import.meta.url).href,
-  new URL("../src/frontend/data/en_cmudict.bin.zlib", import.meta.url).href,
-];
+const engine = new URL("../wasm/siusiu.wasm", import.meta.url).href;
 export type Voice = keyof typeof voices;
 
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -20,24 +15,18 @@ type Block = [ptr: number, size: number];
 type Alloc = (size: number) => number;
 type Copy = (bytes: Uint8Array) => Block;
 
-type Heap = {
+// Blood passes byte slices as pointer/length pairs and opaque u64 handles as bigints.
+type Engine = {
   memory: WebAssembly.Memory;
+  __wasm_call_ctors(): void;
   blood_alloc(size: number, alignment: number): number;
   blood_free(ptr: number, size: number): void;
-  __wasm_call_ctors?(): void;
-};
-
-// Blood passes byte slices as pointer/length pairs and opaque u64 handles as bigints.
-type Call = (handle: bigint, ...args: number[]) => number;
-type Modules = {
-  siusiu_load: { siusiu_synthesize_json: Call; siusiu_synthesize_pcm: Call };
-  yue_frontend_load: { yue_frontend_process_json: Call };
-};
-type Loaded<T> = { wasm: Heap & T; handle: bigint };
-type Tokens = { ids: number[]; tones: number[] };
-type Responses = {
-  siusiu_synthesize_json: { result: { voices: string[]; closure_policy: string } };
-  yue_frontend_process_json: Tokens;
+  siusiu_load(voice: number, size: number): bigint;
+  siusiu_speak(
+    handle: bigint, text: number, size: number,
+    speed: number, pitchShift: number, pitchRange: number, seed: number,
+    output: number, capacity: number, count: number,
+  ): number;
 };
 
 async function read(url: string): Promise<Bytes> {
@@ -47,7 +36,7 @@ async function read(url: string): Promise<Bytes> {
 }
 
 // Keep only pointers across WASM calls. Growing memory invalidates typed-array views.
-function temporary<T>(wasm: Heap, run: (alloc: Alloc, copy: Copy) => T): T {
+function temporary<T>(wasm: Engine, run: (alloc: Alloc, copy: Copy) => T): T {
   const blocks: Block[] = [];
   function alloc(size: number) {
     const ptr = wasm.blood_alloc(size, 16) >>> 0;
@@ -67,89 +56,35 @@ function temporary<T>(wasm: Heap, run: (alloc: Alloc, copy: Copy) => T): T {
   }
 }
 
-async function instantiate<K extends keyof Modules>(
-  bytes: Bytes, entry: K, ...args: Bytes[]
-): Promise<Loaded<Modules[K]>> {
-  const { instance } = await WebAssembly.instantiate(bytes);
-  const wasm = instance.exports as Heap & Modules[K] & Record<K, (...args: number[]) => bigint>;
-  wasm.__wasm_call_ctors?.();
-  const handle = temporary(wasm, (_, copy) => wasm[entry](...args.flatMap(copy)));
-  if (handle === 0n) throw new Error(entry + " failed. Check the runtime files.");
-  return { wasm, handle };
-}
-
-function query<K extends keyof Responses>(
-  { wasm, handle }: Loaded<Record<K, Call>>, entry: K, text: string, ...params: number[]
-): Responses[K] {
-  return temporary(wasm, (alloc, copy) => {
-    const input = copy(new TextEncoder().encode(text));
-    const size = alloc(4);
-    let capacity = 16384;
-    for (;;) {
-      const output = alloc(capacity);
-      const rc = wasm[entry](handle, ...input, ...params, output, capacity, size);
-      const length = new DataView(wasm.memory.buffer).getUint32(size, true);
-      if (rc === -3 && length > capacity) {
-        capacity = length;
-        continue;
-      }
-      if (rc !== 0) throw new Error("Enter a short sentence in Cantonese or English.");
-      const bytes = new Uint8Array(wasm.memory.buffer, output, length);
-      return JSON.parse(new TextDecoder().decode(bytes));
-    }
-  });
-}
-
-// The v2.5 models allow 3,000 frames of 256 samples each.
+// The longest result is 3,000 frames of 256 samples each.
 const maxSamples = 3000 * 256;
-
-function render({ wasm, handle }: Loaded<Modules["siusiu_load"]>, { ids, tones }: Tokens, seed: number) {
-  if (ids.length > 512) throw new Error("Too many speech tokens. Split the text into shorter sentences.");
-  return temporary(wasm, (alloc) => {
-    const n = ids.length;
-    const phones = alloc(n * 4);
-    const pitch = alloc(n * 4);
-    const output = alloc(maxSamples * 4);
-    const count = alloc(4);
-    new Uint32Array(wasm.memory.buffer, phones, n).set(ids);
-    new Uint32Array(wasm.memory.buffer, pitch, n).set(tones);
-    const rc = wasm.siusiu_synthesize_pcm(
-      handle, phones, n, pitch, n, 0, 0, // predicted durations
-      0, 1, 0, 1, seed,                 // speaker, speed, pitch shift, pitch range, seed
-      output, maxSamples, count, 0, 0,
-    );
-    if (rc !== 0) throw new Error("Synthesis failed. Try a shorter sentence.");
-    const length = new DataView(wasm.memory.buffer).getUint32(count, true);
-    const pcm = new Float32Array(wasm.memory.buffer, output, length).slice();
-    let peak = 0;
-    for (const x of pcm) peak = Math.max(peak, Math.abs(x));
-    if (!Number.isFinite(peak) || peak === 0) throw new Error("No usable audio was generated.");
-    // Apply one gain to the whole utterance only when it approaches full scale.
-    if (peak > 0.99) {
-      const gain = 0.99 / peak;
-      for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
-    }
-    return pcm;
-  });
-}
+const errors: Record<number, string> = {
+  [-2]: "Enter a short sentence in Cantonese or English.",
+  [-4]: "Too many speech tokens. Split the text into shorter sentences.",
+};
 
 /** Load once and reuse the returned function. */
 export async function loadVoice(voice: Voice) {
-  const [model, engine, frontend, yue, en] = await Promise.all([voices[voice], ...shared].map(read));
-  const [tts, fe] = await Promise.all([
-    instantiate(engine, "siusiu_load", model),
-    instantiate(frontend, "yue_frontend_load", yue, en),
-  ]);
-  const { result } = query(tts, "siusiu_synthesize_json", "{}");
-  const policy = ["split_closures", "atomic_unclamped"].indexOf(result.closure_policy);
-  if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice[0]) {
-    throw new Error("Unexpected model metadata.");
-  }
+  const [model, code] = await Promise.all([voices[voice], engine].map(read));
+  const { instance } = await WebAssembly.instantiate(code);
+  const wasm = instance.exports as Engine;
+  wasm.__wasm_call_ctors();
+  const handle = temporary(wasm, (_, copy) => wasm.siusiu_load(...copy(model)));
+  if (!handle) throw new Error("Could not load the voice. Reload the page and try again.");
+
   return function speak(text: string, seed = 0) {
     if (typeof text !== "string" || !text.trim()) throw new Error("Enter some text first.");
     if (text.length > 2048) throw new Error("Split the text into shorter sentences.");
-    const input = query(fe, "yue_frontend_process_json", text.trim(), policy);
-    return render(tts, input, seed);
+    return temporary(wasm, (alloc, copy) => {
+      const input = copy(new TextEncoder().encode(text.trim()));
+      const output = alloc(maxSamples * 4);
+      const count = alloc(4);
+      // Natural speed, pitch shift and pitch range.
+      const rc = wasm.siusiu_speak(handle, ...input, 1, 0, 1, seed, output, maxSamples, count);
+      if (rc !== 0) throw new Error(errors[rc] ?? "Synthesis failed. Try a shorter sentence.");
+      const length = new DataView(wasm.memory.buffer).getUint32(count, true);
+      return new Float32Array(wasm.memory.buffer, output, length).slice();
+    });
   };
 }
 
