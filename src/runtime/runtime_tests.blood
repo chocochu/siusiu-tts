@@ -1,6 +1,5 @@
-// Native Blood unit tests for `chibi_tts` (F16/Q8_0/Q4_1 blocks, linear_rows vs accumulate,
-// fast math polynomials, FFT, and Gaussian PRNG distribution).
-namespace chibi_tts
+// Weight decoding, matrix products, fast math, noise and input validation.
+namespace smolpica
 
 @overflow(wrap)
 priv fn pseudo_vals(count: u64, seed: u64) -> Vec<f32> {

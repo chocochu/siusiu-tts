@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Single-source contract codegen & verifier for `yue-l1-1`.
-
-Reads `contracts/yue_l1_1.json` and generates/checks:
-  - `src/frontend/symbols_generated.blood`
-  - `src/runtime/yue_contract_generated.blood`
-"""
+"""Generate or check the shared `yue-l1-1` contract for both Blood packages."""
 from __future__ import annotations
 
 import argparse
@@ -15,11 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "contracts" / "yue_l1_1.json"
-
-TARGETS = {
-    "blood_frontend": ROOT / "src" / "frontend" / "symbols_generated.blood",
-    "blood_runtime": ROOT / "src" / "runtime" / "yue_contract_generated.blood",
-}
 
 SEMANTIC_KEYS = (
     "schema_version",
@@ -133,7 +123,7 @@ def _blood_array(name: str, items: tuple[str, ...]) -> str:
     return f"pub const {name}: [str; {len(items)}] = [{body}]"
 
 
-def render_blood(data: dict, sha256: str, d: dict, *, namespace: str = "yue_frontend", include_ranges: bool = True) -> str:
+def render_blood(data: dict, sha256: str, d: dict, *, namespace: str, include_ranges: bool) -> str:
     sym = d["symbols"]
     p_split, p_atomic = d["policy_names"]
     lines = [
@@ -202,12 +192,13 @@ def main(argv: list[str] | None = None) -> int:
 
     data, sha256, derived = load_and_validate_manifest()
     rendered = {
-        TARGETS["blood_frontend"]: render_blood(data, sha256, derived, namespace="yue_frontend", include_ranges=True),
-        TARGETS["blood_runtime"]: render_blood(data, sha256, derived, namespace="chibi_tts", include_ranges=False),
+        "frontend": render_blood(data, sha256, derived, namespace="yue_frontend", include_ranges=True),
+        "runtime": render_blood(data, sha256, derived, namespace="smolpica", include_ranges=False),
     }
 
     stale = []
-    for path, content in rendered.items():
+    for package, content in rendered.items():
+        path = ROOT / "src" / package / "contract_generated.blood"
         if args.check:
             if not path.is_file() or path.read_text(encoding="utf-8") != content:
                 stale.append(path)

@@ -1,11 +1,11 @@
 // Fast polynomial math & neural network ops (layer_norm, gelu, softmax, depthwise, convolve).
-namespace chibi_tts
+namespace smolpica
 
 priv const LOG2_E: f32 = 1.4426950408889634
 priv const FRAC_1_SQRT_2: f32 = 0.7071067811865475
 priv const FRAC_2_PI: f32 = 0.6366197723675814
 
-/// Branch-free polynomial exp(x), matching chibi-core fastmath::exp within ~2 ulp.
+/// Branch-free polynomial exp(x).
 pub fn fast_exp(x_in: f32) -> f32 {
     let x = std.f32.clamp(x_in, -87.0, 88.0)
     let n = std.f32.round_ties_even(x * LOG2_E)
@@ -24,7 +24,7 @@ pub fn fast_erf(x: f32) -> f32 {
     if x < 0.0 { -y } else { y }
 }
 
-/// Cody-Waite + Cephes (sin(x), cos(x)) matching chibi-tts fastmath::sin_cos.
+/// Cody-Waite + Cephes (sin(x), cos(x)).
 pub fn fast_sin_cos(x: f32) -> (f32, f32) {
     let q = std.f32.round_ties_even(x * FRAC_2_PI)
     let r = x - q * 1.570_312_5 - q * 4.837_513e-4 - q * 7.549_79e-8
@@ -39,7 +39,7 @@ pub fn fast_sin_cos(x: f32) -> (f32, f32) {
     (sin1, cos1)
 }
 
-/// Cephes ln(x) for x > 0 matching chibi-tts fastmath::ln.
+/// Cephes ln(x) for x > 0.
 pub fn fast_ln(x: f32) -> f32 {
     let bits = std.f32.to_bits(x)
     let e = ((bits >> 23) & 0xFF).to_i32() - 126

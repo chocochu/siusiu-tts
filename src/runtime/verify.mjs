@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Node.js runner for the pure-Blood `runtime/chibi_tts.wasm` module (zero imports, SIMD128).
+// Node.js runner for the pure-Blood `runtime/smolpica.wasm` module (zero imports, SIMD128).
 import fs from "node:fs";
 
-const wasmPath = process.env.SMOLPICA_CHIBI_WASM || new URL("../../runtime/chibi_tts.wasm", import.meta.url);
+const wasmPath = process.env.SMOLPICA_WASM || new URL("../../runtime/smolpica.wasm", import.meta.url);
 
 const raw = fs.readFileSync(0, "utf8");
 const req = JSON.parse(raw);
@@ -40,14 +40,14 @@ const lenPtr = e.blood_alloc(4, 4) >>> 0;
 
 let outCap = 4 * 1024 * 1024;
 let outPtr = e.blood_alloc(outCap, 16) >>> 0;
-let rc = e.chibi_tts_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
+let rc = e.smolpica_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
 let outLen = new DataView(e.memory.buffer).getUint32(lenPtr, true);
 
 if (rc === -3) {
   e.blood_free(outPtr, outCap);
   outCap = outLen + 1024;
   outPtr = e.blood_alloc(outCap, 16) >>> 0;
-  rc = e.chibi_tts_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
+  rc = e.smolpica_verify_json(gPtr, ggufBytes.length, rPtr, reqBuf.length, outPtr, outCap, lenPtr);
   outLen = new DataView(e.memory.buffer).getUint32(lenPtr, true);
 }
 

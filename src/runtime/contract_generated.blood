@@ -1,5 +1,5 @@
 // AUTO-GENERATED from contracts/yue_l1_1.json. Do not edit by hand.
-namespace chibi_tts
+namespace smolpica
 
 pub const CONTRACT_SHA256: str = "a454d520a4899ffc3d38d7582a70b4f524f4a66ea9eb7e3a13fab49b007b18b1"
 pub const LAYOUT_YUE_L1_1: str = "yue-l1-1"

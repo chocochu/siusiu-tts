@@ -1,5 +1,4 @@
-// Comprehensive native Blood tests for `yue_frontend` (symbols, TN, lexicon, English, Pica tags,
-// WASM exports, and all 320 adversarial HK Cantonese / English / Simplified utterances).
+// Symbols, normalization, pronunciation, Pica tags and WebAssembly exports.
 namespace yue_frontend
 
 priv fn load_test_frontend() -> YueFrontend needs { std.sys.Fs } fails { std.sys.IoError, LexiconError } {

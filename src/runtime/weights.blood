@@ -1,5 +1,5 @@
 // Compact GGUF tensor storage (F32, F16, Q8_0, Q4_1) and SIMD-accelerated tiled matrix products.
-namespace chibi_tts
+namespace smolpica
 
 pub const GGML_F32: u32 = 0
 pub const GGML_F16: u32 = 1
@@ -18,7 +18,7 @@ pub enum Weights {
     Q4(Vec<u8>)
 }
 
-/// Convert IEEE-754 binary16 bits to f32 (exact match for ggml / chibi-core).
+/// Convert IEEE-754 binary16 bits to f32 (matches ggml).
 pub fn half_bits(bits: u16) -> f32 {
     std.f16.from_bits(bits).to_f32()
 }

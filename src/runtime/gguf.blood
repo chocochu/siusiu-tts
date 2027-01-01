@@ -1,5 +1,5 @@
 // GGUF v2/v3 reader with strict typed key getters and tensor shape/alignment/bounds validation.
-namespace chibi_tts
+namespace smolpica
 
 pub struct GgufError {
     pub message: str
@@ -320,7 +320,7 @@ pub fn Gguf.require_layout(g: Gguf, architecture: str, layout: u32) fails { Gguf
     if found != architecture {
         fail GgufError { message: "the file is $found, not $architecture" }
     }
-    let version = try { g.get_u32("chibi.layout")? } catch {
+    let version = try { g.get_u32("$architecture.layout")? } catch {
         GgufError { .. } => fail GgufError { message: "the file has no layout; this runtime reads layout $layout" },
     }
     if version != layout {

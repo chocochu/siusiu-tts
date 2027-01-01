@@ -1,8 +1,8 @@
 // Both single-speaker GGUFs use voice index 0. Their checked syllable policies differ.
 export const sampleRate = 24000;
 const models = {
-  hk_m1: "d6a675e7b393ea687ee8834a928cbd100efb1b97147934d6fc70328a0e9a5f99",
-  hk_f1: "2f18fb16778da2d2e77cb3bca75a56d36b4ba81ea517201a9cb4ce66ccc9c8be",
+  hk_m1: "bf1469a6c24c242800c0ff2bf634361d6ade0ecd12b4e88542722fbbfdd4e1ff",
+  hk_f1: "64a8a843e994d27336a1c0752d439043de55eadbe381f37ab0575856c26581c1",
 };
 
 async function fetchFile(name) {
@@ -74,7 +74,7 @@ function render({ wasm, handle }, { ids, tones }, seed) {
     const count = alloc(4);
     new Uint32Array(wasm.memory.buffer, phones, n).set(ids);
     new Uint32Array(wasm.memory.buffer, pitch, n).set(tones);
-    const rc = wasm.chibi_tts_synthesize_pcm(
+    const rc = wasm.smolpica_synthesize_pcm(
       handle, phones, n, pitch, n, 0, 0, // predicted durations
       0, 1, 0, 1, seed,                 // speaker, speed, pitch shift, pitch range, seed
       output, maxSamples, count, 0, 0,
@@ -98,7 +98,7 @@ function render({ wasm, handle }, { ids, tones }, seed) {
 export async function loadVoice(voice, read = fetchFile) {
   if (!Object.hasOwn(models, voice)) throw new Error("Choose hk_m1 or hk_f1.");
   const [model, engine, frontend, yue, en] = await Promise.all([
-    voice + ".gguf", "chibi_tts.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
+    voice + ".gguf", "smolpica.wasm", "yue_frontend.wasm", "yue_lexicon.bin.zlib", "en_cmudict.bin.zlib",
   ].map(name => read(name)));
   if (!globalThis.crypto?.subtle) throw new Error("Open the example on localhost or over HTTPS.");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", model));
@@ -106,10 +106,10 @@ export async function loadVoice(voice, read = fetchFile) {
   if (hash !== models[voice]) throw new Error("Wrong or damaged model file for " + voice + ".");
 
   const [tts, fe] = await Promise.all([
-    instantiate(engine, "chibi_tts_load", model),
+    instantiate(engine, "smolpica_load", model),
     instantiate(frontend, "yue_frontend_load", yue, en),
   ]);
-  const { result } = query(tts, "chibi_tts_synthesize_json", "{}");
+  const { result } = query(tts, "smolpica_synthesize_json", "{}");
   const policy = ["split_closures", "atomic_unclamped"].indexOf(result.closure_policy);
   if (policy < 0 || result.voices.length !== 1 || result.voices[0] !== voice) {
     throw new Error("Unexpected model metadata.");

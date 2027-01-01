@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 NAME = "smolpica-tts-2.5.0"
 ASSETS = (
-    "chibi_tts.wasm",
+    "smolpica.wasm",
     "yue_frontend.wasm",
     "hk_f1.gguf",
     "hk_m1.gguf",

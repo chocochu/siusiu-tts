@@ -44,10 +44,10 @@ priv fn assert_valid_pica_tags(tagged: str, expect_plain: bool) {
 test "adversarial 320 sentences zero panics zero unk both policies" {
     provide { std.sys.Host } {
         let fe = load_test_frontend()?
-        let fixture_path = if std.sys.Fs.exists("tests/fixtures/adversarial_320.txt") ?? false {
-            "tests/fixtures/adversarial_320.txt"
+        let fixture_path = if std.sys.Fs.exists("tests/fixtures/adversarial.txt") ?? false {
+            "tests/fixtures/adversarial.txt"
         } else {
-            "../../tests/fixtures/adversarial_320.txt"
+            "../../tests/fixtures/adversarial.txt"
         }
         let raw = std.sys.Fs.read_text(fixture_path)?
         let lines = raw.lines()

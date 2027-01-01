@@ -25,6 +25,8 @@ Upstream and third-party notices:
      Ported to Blood in `src/runtime/` with strict `yue-l1-1` contract metadata validation
      (`closure_policy`, `contract_sha256`, `not_phones`, `vowels`), portable `std.simd.f32x4`
      tiled matrix kernels, and zero-import `wasm32-unknown-unknown` cdylib exports.
+     The port uses `smolpica-tts` for the GGUF architecture and metadata keys and
+     `smolpica_` for the WebAssembly synthesis exports.
    - tiny-voca by Muhammed Nazeem (n4ze3m)
      Licensed under the Apache License, Version 2.0.
      https://github.com/n4ze3m/tiny-voca

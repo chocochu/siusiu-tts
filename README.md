@@ -39,7 +39,7 @@ const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
 const wav = new Blob([encodeWav(pcm)], { type: "audio/wav" });
 ```
 
-The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `hk_m1` and splits their final closures for `hk_f1`. Each model needs the matching policy.
+Keep the JavaScript loader, WebAssembly modules and GGUF files from the same release together. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `hk_m1` and splits their final closures for `hk_f1`.
 
 ## Build and test
 
@@ -52,7 +52,7 @@ bash scripts/build.sh
 target/blood/yue-frontend --text "今日開會，記得帶 laptop。"
 ```
 
-The build reads the Blood packages in [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/). It writes the WebAssembly modules, dictionaries and notices to the top-level `runtime/` directory and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `chibi-tts-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
+The build reads the Blood packages in [`src/frontend/`](src/frontend/) and [`src/runtime/`](src/runtime/). It writes the WebAssembly modules, dictionaries and notices to the top-level `runtime/` directory and native tools to `target/blood/`. It leaves existing voice files in place. The native frontend prints pronunciation data. The native `smolpica-verify` CLI accepts JSON on standard input for stage-by-stage inspection.
 
 With `runtime/hk_f1.gguf` and `runtime/hk_m1.gguf` present, run the integration tests or rebuild the two downloads.
 
@@ -65,7 +65,7 @@ The packager runs the integration tests and writes a standalone HTML demo and ru
 
 ## Scope and limitations
 
-- The [frontend](src/frontend/) handles Cantonese pronunciation, text normalization and English stress. The [acoustic model and vocoder](src/runtime/) turn speech tokens into audio. Both use the [same 136-symbol contract](contracts/yue_l1_1.json).
+- The [frontend](src/frontend/text.blood) converts Cantonese and English text into speech tokens. The [acoustic model](src/runtime/model.blood) and [vocoder](src/runtime/audio.blood) turn those tokens into audio. Both packages use the [same 136-symbol contract](contracts/yue_l1_1.json).
 - Each call supports up to 512 speech tokens and 3,000 acoustic frames (32 seconds). Split longer passages at sentence boundaries.
 - Listen back to names, telephone numbers, floor labels and mixed time formats. For example, spelling out a number digit by digit can prevent it being read as a single quantity.
 - The JavaScript wrapper scales down the entire utterance if the waveform peak exceeds 0.99. Direct float PCM callers should check peaks before converting to an integer format.
