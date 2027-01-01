@@ -10,9 +10,9 @@ The three Q8 model files total **6.27 MiB** on disk, or **7.77 MiB** with the sh
 
 | Voice | Q8 model | Raw GGUF size | With shared files | Sample |
 | --- | --- | ---: | ---: | --- |
-| `F` · Female | [`siusiu-f-micro.gguf`](models/siusiu-f-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `F-micro` · Female | [`siusiu-f-micro.gguf`](models/siusiu-f-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
 | `M-micro` · Male | [`siusiu-m-micro.gguf`](models/siusiu-m-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.98 MiB | [WAV · 2.65 s](assets/examples/siusiu-m-micro.wav) |
-| `M` · Male | [`siusiu-m-nano.gguf`](models/siusiu-m-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
+| `M-nano` · Male | [`siusiu-m-nano.gguf`](models/siusiu-m-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
 
 The voices share two WebAssembly modules and **0.82 MiB** of compressed Cantonese and English dictionaries.
 
@@ -25,12 +25,12 @@ The same module works in a browser, Bun and Node.js. [Build the runtime](#build-
 ```js
 import { loadVoice, encodeWav } from "./runtime/siusiu.mjs";
 
-const speak = await loadVoice("M");
+const speak = await loadVoice("M-nano");
 const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
 const wav = new Blob([encodeWav(pcm)], { type: "audio/wav" });
 ```
 
-Use the JavaScript loader, WebAssembly modules, dictionaries and GGUF files from the same build. The frontend expects a matching dictionary format. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Each model has one speaker at index 0. The frontend keeps checked syllables together for `M` and splits their final closures for `F` and `M-micro`.
+Use the JavaScript loader, WebAssembly modules, dictionaries and GGUF files from the same build. The frontend expects a matching dictionary format. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Each model has one speaker at index 0. The frontend keeps checked syllables together for `M-nano` and splits their final closures for `F-micro` and `M-micro`.
 
 ## Build and test
 
@@ -80,6 +80,6 @@ Open [127.0.0.1:8000](http://127.0.0.1:8000/). The browser synthesizes speech in
 
 ## Voices and credits
 
-The voices are synthetic. `M` and `M-micro` share one speaker but were trained separately. We generated speaker seeds with [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and used [Koelony Pica](https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview) to produce Cantonese references and training speech. The original runs did not record the exact upstream weight revisions. Pica's model card does not list all of its fine-tuning data.
+The voices are synthetic. `M-nano` and `M-micro` share one speaker but were trained separately. We generated speaker seeds with [Qwen VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign) and used [Koelony Pica](https://huggingface.co/koelony/Pica-Qwen3-TTS-1.7B-Cantonese-HK-Preview) to produce Cantonese references and training speech. The original runs did not record the exact upstream weight revisions. Pica's model card does not list all of its fine-tuning data.
 
 The project code and weights use [Apache 2.0](LICENSE). The compiled dictionaries include [Rime Cantonese](https://github.com/rime/rime-cantonese) under CC BY 4.0 and [CMUdict](src/frontend/data/CMUDICT_LICENSE.txt) under BSD-2-Clause. Keep the [third-party notices](NOTICE), license and CMUdict terms with redistributed runtimes.

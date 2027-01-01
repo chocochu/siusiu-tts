@@ -4,10 +4,10 @@ import { encodeWav, loadVoice, modelNames, sampleRate, type Voice } from "#siusi
 const [voice, text, filename] = process.argv.slice(2);
 const known = (name: string): name is Voice => Object.hasOwn(modelNames, name);
 if (!voice || !text || process.argv.length > 5) {
-  console.error('Usage: bun examples/speak.ts F "今日開會，記得帶 laptop。" [output.wav]');
+  console.error('Usage: bun examples/speak.ts F-micro "今日開會，記得帶 laptop。" [output.wav]');
   process.exitCode = 1;
 } else if (!known(voice)) {
-  console.error("Choose F, M or M-micro.");
+  console.error("Choose F-micro, M-micro or M-nano.");
   process.exitCode = 1;
 } else {
   const output = filename ?? modelNames[voice] + ".wav";
