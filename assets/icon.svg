@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#db2777"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">ST</text>
+  <rect width="64" height="64" rx="14" fill="#ffd02f"/>
+  <!-- 小 (siu2) in a speech bubble. Its three strokes double as sound bars. -->
+  <path d="M9.8 37.5A23 23 0 1 1 22.3 52.4C19 51.1 16.5 54.3 12.4 55C9.9 55.4 9.2 53.6 10 51.6C11.7 47.3 11.1 42.4 9.8 37.5z" fill="#1d1a16"/>
+  <path d="M32 20v23M21 28l-3.5 7.5M43 28l3.5 7.5" fill="none" stroke="#ffd02f" stroke-width="6.5" stroke-linecap="round"/>
 </svg>
