@@ -2,24 +2,26 @@
 
 # siusiu-tts
 
-Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser or Node.js. The smaller Q8 model is **1.30 MiB**. The two models, WebAssembly modules and dictionaries together are **5.28 MiB**.
+Hong Kong Cantonese text to speech with English code-switching. Both voices run locally in a browser, Bun or Node.js. The two models, WebAssembly modules and dictionaries total **5.28 MiB**.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
-| Voice | Q8 model | Weight size | Listen to the same sentence |
-| --- | --- | ---: | --- |
-| `F` · Female | `siusiu-f-micro.gguf` | 2.49 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
-| `M` · Male | `siusiu-m-nano.gguf` | 1.30 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
+| Voice | Q8 model | Weights | With shared files | Sample |
+| --- | --- | ---: | ---: | --- |
+| `F` · Female | `siusiu-f-micro.gguf` | 2.49 MiB | 3.98 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `M` · Male | `siusiu-m-nano.gguf` | 1.30 MiB | 2.80 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
+
+The voices share two WebAssembly modules and **0.82 MiB** of compressed Cantonese and English dictionaries.
 
 ## Try it offline
 
-Open **`siusiu-tts-2.5.0.html`** from the release files in a browser with WebAssembly SIMD support. Choose a voice, enter a sentence and select **Generate speech**. The page includes both voices. You can play the result or save it as a 24 kHz mono WAV.
+Open **`siusiu-tts-2.5.0.html`** (7.09 MiB) in a browser with WebAssembly SIMD support. The page includes both voices. Choose one, enter a sentence and select **Generate speech**. You can play the result or save it as a 24 kHz mono WAV.
 
 ## Use the source
 
-Extract **`siusiu-tts-2.5.0-runtime.zip`** into this checkout. Its `runtime/` directory contains the JavaScript module, TypeScript declarations, Q8 models, WebAssembly modules, dictionaries, checksums and licenses. The examples run directly from these files without a build step.
+Clone the repository or unpack **`siusiu-tts-2.5.0-source.zip`** (1.13 MiB). Extract **`siusiu-tts-2.5.0-runtime.zip`** (4.72 MiB) into `siusiu-tts/` so `runtime/` sits alongside `src/`. The runtime includes both models, WebAssembly modules, dictionaries, JavaScript, TypeScript declarations, checksums and licenses.
 
-From the repository root, use Bun 1.5.0 to save a WAV or start the [browser example](examples/index.html). Neither command needs a package install.
+From the repository root, use Bun 1.5.0 to save a WAV or start the [browser example](examples/index.html). Neither command needs a build or package install.
 
 ```sh
 bun examples/speak.ts F "今日開會，記得帶 laptop。" meeting.wav
@@ -42,7 +44,7 @@ const pcm = speak("今晚去邊度食飯呀？"); // Float32Array, 24 kHz mono
 const wav = new Blob([encodeWav(pcm)], { type: "audio/wav" });
 ```
 
-Keep the JavaScript loader, WebAssembly modules and GGUF files from the same release together. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `M` and splits their final closures for `F`.
+Use the JavaScript loader, WebAssembly modules, dictionaries and GGUF files from the same build. The frontend expects a matching dictionary format. The loader verifies the selected Q8 model's SHA-256 and reads its pronunciation policy. Both models have one speaker at index 0. The frontend keeps checked syllables together for `M` and splits their final closures for `F`.
 
 ## Build and test
 
