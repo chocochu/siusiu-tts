@@ -3,7 +3,12 @@ import { encodeWav, loadVoice, sampleRate } from "../site/engine.ts";
 
 const sentence = "下晝一齊去飲杯 coffee，好唔好？";
 
-for (const [id, model] of [["F-micro", "siusiu-f-micro"], ["M-micro", "siusiu-m-micro"], ["M-nano", "siusiu-m-nano"]] as const) {
+for (const [id, model] of [
+  ["F-micro", "siusiu-f-micro"],
+  ["F-nano", "siusiu-f-nano"],
+  ["M-micro", "siusiu-m-micro"],
+  ["M-nano", "siusiu-m-nano"],
+] as const) {
   test(model + " produces the published sample and recovers after bad inputs", async () => {
     const speak = await loadVoice(id);
     const first = speak(sentence);

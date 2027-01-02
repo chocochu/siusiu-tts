@@ -4,6 +4,7 @@ export const sampleRate = 24000;
 // Vite finds these files through the URLs. The offline page embeds them.
 const voices = {
   "F-micro": new URL("../models/siusiu-f-micro.gguf", import.meta.url).href,
+  "F-nano": new URL("../models/siusiu-f-nano.gguf", import.meta.url).href,
   "M-micro": new URL("../models/siusiu-m-micro.gguf", import.meta.url).href,
   "M-nano": new URL("../models/siusiu-m-nano.gguf", import.meta.url).href,
 };

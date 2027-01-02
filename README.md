@@ -4,13 +4,14 @@
 
 Hong Kong Cantonese text to speech with English code-switching. The voices run locally, in a browser or anywhere else that runs WebAssembly.
 
-The three Q8 model files total **6.27 MiB** on disk, or **7.70 MiB** with the shared engine.
+The four Q8 model files total **7.57 MiB** on disk, or **9.00 MiB** with the shared engine.
 
 > 下晝一齊去飲杯 coffee，好唔好？
 
 | Voice | Q8 model | Raw GGUF size | With engine | Sample |
 | --- | --- | ---: | ---: | --- |
 | `F-micro` · Female | [`siusiu-f-micro.gguf`](models/siusiu-f-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.91 MiB | [WAV · 2.89 s](assets/examples/siusiu-f-micro.wav) |
+| `F-nano` · Female | [`siusiu-f-nano.gguf`](models/siusiu-f-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.73 MiB | [WAV · 2.86 s](assets/examples/siusiu-f-nano.wav) |
 | `M-micro` · Male | [`siusiu-m-micro.gguf`](models/siusiu-m-micro.gguf) | **2.49 MiB** (2,607,040 bytes) | 3.91 MiB | [WAV · 2.65 s](assets/examples/siusiu-m-micro.wav) |
 | `M-nano` · Male | [`siusiu-m-nano.gguf`](models/siusiu-m-nano.gguf) | **1.30 MiB** (1,363,232 bytes) | 2.73 MiB | [WAV · 2.72 s](assets/examples/siusiu-m-nano.wav) |
 
@@ -82,7 +83,7 @@ siusiu learned from recordings made by a much larger model, a process called dis
 2. **Write the script.** We combined sentences from [Common Voice](https://commonvoice.mozilla.org/) and [HKCanCor](https://github.com/fcbond/hkcancor) with our own Cantonese, English and mixed prompts.
 3. **Record the teacher.** [Pica](https://github.com/koelony/koel-tts-pica), a 4.54 GB Cantonese model, read the script in both voices.
 4. **Filter the recordings.** We used [Koelony's Cantonese speech recognizer](https://huggingface.co/koelony/Qwen3-ASR-1.7B-Cantonese-HK) to drop misread clips, along with any that drifted from the intended voice. This left 9.8 hours of male speech and 6.2 hours of female speech.
-5. **Train the small models.** [Montreal Forced Aligner](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner) matched each sound to its place in the audio. Each model then trained for 80,000 steps and was compressed to 8-bit weights. `M-nano` trained on the male voice alone. `F-micro` and `M-micro` come from one model trained on both voices.
+5. **Train the small models.** [Montreal Forced Aligner](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner) matched each sound to its place in the audio. Each model then trained for 80,000 steps and was compressed to 8-bit weights. `F-nano` and `M-nano` trained on one voice each. `F-micro` and `M-micro` come from one model trained on both voices.
 
 The original runs did not record the exact versions of the Qwen and Pica weights. Pica's model card does not list all of its fine-tuning data.
 

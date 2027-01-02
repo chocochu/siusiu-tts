@@ -16,6 +16,7 @@ const ours: Rows = [
 ];
 const siusiu: Models = [
   ["siusiu-F-micro", "F-micro", "2.6 MB"],
+  ["siusiu-F-nano", "F-nano", "1.4 MB"],
   ["siusiu-M-micro", "M-micro", "2.6 MB"],
   ["siusiu-M-nano", "M-nano", "1.4 MB"],
 ];

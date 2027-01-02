@@ -43,7 +43,7 @@ table { width: 100%; margin-top: 24px; border-collapse: collapse }
 th { text-align: left; font-weight: 600; font-size: 14px }
 thead th { vertical-align: bottom; padding: 0 0 12px 10px }
 thead th:first-child, tbody th { padding-left: 0 }
-thead th + th { width: clamp(104px, 13vw, 136px) }
+thead th + th { width: clamp(88px, 11vw, 116px) }
 small { display: block; color: var(--dim); font-size: 14px; font-weight: 400 }
 tbody th, td { border-top: 1px solid var(--line); padding-block: 16px }
 td { padding-left: 10px }
